@@ -304,8 +304,9 @@ pooling in [schema-configs.md](schema-configs.md#testsubject).
 `gavel oneshot analyze --run <run_id>` computes performance metrics (success/warning/error
 counts, error rate, latency avg/p50/p95, throughput, token totals) from `results_raw.jsonl`.
 It is transport-agnostic — the same command works for prompt-based, script, and HTTP runs.
-WARNING-tier outcomes (`PROCESS_SUCCESS_WITH_ISSUE`) are tracked separately from ERROR-tier
-failures and excluded from `error_rate`. Throughput is computed from each record's
+Soft `PROCESS_SUCCESS_WITH_ISSUE` outcomes (keyed on `metadata["external_outcome"]`, not the
+policy-driven `external_tier`) are counted as Warnings and excluded from `error_rate`; process
+failures always count as Errors regardless of the abort-on-* flags. Throughput is computed from each record's
 reconstructed execution window (`timestamp - timing_ms` to `timestamp`) rather than the raw
 spread of completion timestamps, since concurrent scenarios are spooled to
 `results_raw.jsonl` within milliseconds of each other regardless of how long each one

@@ -1,3 +1,5 @@
+from importlib.metadata import version
+
 import pytest
 
 pytestmark = pytest.mark.unit
@@ -25,7 +27,7 @@ class TestCLIEntryPoint:
         """Test that 'gavel --version' shows version information."""
         result = runner.invoke(app, ["--version"])
         assert result.exit_code == 0
-        assert "0.2.0" in result.stdout
+        assert version("gavel-ai") in result.stdout
 
 
 class TestOneShotWorkflow:

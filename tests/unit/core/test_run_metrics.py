@@ -5,8 +5,12 @@ from typing import Any, Dict, Optional
 import pytest
 
 from gavel_ai.core.exceptions import ValidationError
-from gavel_ai.core.run_metrics import compute_run_metrics
+from gavel_ai.core.issue_classifier import ExternalOutcome
+from gavel_ai.core.run_metrics import RunMetrics, compute_run_metrics
 from gavel_ai.models.runtime import OutputRecord
+
+WITH_ISSUE: str = ExternalOutcome.PROCESS_SUCCESS_WITH_ISSUE.value
+FAILURE: str = ExternalOutcome.PROCESS_FAILURE.value
 
 pytestmark = pytest.mark.unit
 
@@ -60,12 +64,12 @@ class TestComputeRunMetrics:
             _record(
                 "2",
                 error="External system issue [warning] soft_issue: recoverable",
-                metadata={"external_tier": "WARNING"},
+                metadata={"external_outcome": WITH_ISSUE, "external_tier": "WARNING"},
             ),
             _record(
                 "3",
                 error="External script process failure: crash",
-                metadata={"external_tier": "ERROR"},
+                metadata={"external_outcome": FAILURE, "external_tier": "ERROR"},
             ),
         ]
         metrics = compute_run_metrics(records)
@@ -136,9 +140,59 @@ class TestComputeRunMetrics:
         metrics = compute_run_metrics(records)
         assert metrics.throughput_per_sec is None
 
-    def test_throughput_none_with_single_record(self) -> None:
-        metrics = compute_run_metrics([_record("1")])
-        assert metrics.throughput_per_sec is None
+    def test_process_failure_is_error_even_when_policy_tier_is_warning(self) -> None:
+        """abort_on_exec_failure=False labels crashes external_tier=WARNING (halt
+        policy), but they are still hard failures and must count toward error_rate."""
+        records: list[OutputRecord] = [
+            _record(
+                str(i),
+                error="External script process failure: nonzero exit",
+                metadata={"external_outcome": FAILURE, "external_tier": "WARNING"},
+            )
+            for i in range(3)
+        ]
+        metrics: RunMetrics = compute_run_metrics(records)
+        assert metrics.error_count == 3
+        assert metrics.warning_count == 0
+        assert metrics.error_rate == pytest.approx(1.0)
+
+    def test_success_with_issue_is_warning_even_when_policy_tier_is_error(self) -> None:
+        """abort_on_process_error=True labels soft issues external_tier=ERROR, but
+        they are still soft outcomes and must not inflate error_rate."""
+        records: list[OutputRecord] = [
+            _record(
+                "1",
+                error="External system issue [warning] low_confidence: meh",
+                metadata={"external_outcome": WITH_ISSUE, "external_tier": "ERROR"},
+            ),
+            _record("2"),
+        ]
+        metrics: RunMetrics = compute_run_metrics(records)
+        assert metrics.warning_count == 1
+        assert metrics.error_count == 0
+        assert metrics.success_count == 1
+        assert metrics.error_rate == pytest.approx(0.0)
+
+    def test_empty_error_string_counts_as_failure(self) -> None:
+        """Matches ScenarioProcessorStep, which treats ``error is not None`` as failure."""
+        metrics: RunMetrics = compute_run_metrics([_record("1", error=""), _record("2")])
+        assert metrics.error_count == 1
+        assert metrics.success_count == 1
+
+    def test_throughput_with_single_record(self) -> None:
+        base: datetime = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        metrics: RunMetrics = compute_run_metrics(
+            [_record("1", timing_ms=5000, timestamp=base.isoformat())]
+        )
+        assert metrics.throughput_per_sec == pytest.approx(0.2)
+
+    def test_throughput_tolerates_mixed_naive_and_aware_timestamps(self) -> None:
+        records: list[OutputRecord] = [
+            _record("1", timing_ms=0, timestamp="2026-01-01T00:00:00"),
+            _record("2", timing_ms=0, timestamp="2026-01-01T00:00:01+00:00"),
+        ]
+        metrics: RunMetrics = compute_run_metrics(records)
+        assert metrics.throughput_per_sec == pytest.approx(2.0)
 
     def test_malformed_timestamp_is_tolerated(self) -> None:
         records = [_record("1", timestamp="not-a-timestamp"), _record("2", timestamp="also-bad")]
