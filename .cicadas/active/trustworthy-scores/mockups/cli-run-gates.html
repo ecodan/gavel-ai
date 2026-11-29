@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup: CLI gates</title>
+<style>
+  body { margin: 0; padding: 16px; background: #f5f7fa; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 13px; color: #333; }
+  h1 { font-size: 1.1em; color: #1b4332; margin: 18px 0 6px; }
+  .term { background: #1e1e1e; color: #d4d4d4; font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px;
+          line-height: 1.45; padding: 14px 16px; border-radius: 6px; overflow-x: auto; white-space: pre; }
+  .g { color: #6cc644; } .r { color: #ff6b6b; } .y { color: #e5c07b; } .d { color: #8a8a8a; } .c { color: #56b6c2; } .b { font-weight: 700; }
+  .annot { background: #fffbe6; border-left: 3px solid #f0c000; padding: 6px 10px; margin: 6px 0; font-size: .9em; color: #5c4a00; }
+</style>
+</head>
+<body>
+<p class="annot">Mockup annotation: terminal renderings of Rich output. Colors are illustrative; glyphs and words carry the meaning when NO_COLOR is set. Run ids use the real format, run-YYYYMMDD-HHMMSS. Compare file names are compare_&lt;baseline run id&gt;.</p>
+
+<h1>1. <code>gavel oneshot run --eval support-bot</code>: gate failure (tail of output)</h1>
+<div class="term"><span class="g">✓</span> Completed reporting
+
+<span class="b">                         Scores (trials 3, 95% CI)</span>
+┏━━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━┳━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━┳━━━━━━━┓
+┃ Variant  ┃ Judge       ┃  n ┃              Mean ┃         Pass rate ┃ Flaky ┃
+┡━━━━━━━━━━╇━━━━━━━━━━━━━╇━━━━╇━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━╇━━━━━━━┩
+│ haiku    │ correctness │ 40 │ 0.76 [0.72, 0.80] │ 0.70 [0.55, 0.83] │     4 │
+│ haiku    │ tone        │ 40 │ 0.92 [0.90, 0.94] │ 0.95 [0.88, 1.00] │     1 │
+│ haiku    │ json_schema │ 40 │ 0.95 [0.88, 1.00] │                 – │     0 │
+└──────────┴─────────────┴────┴───────────────────┴───────────────────┴───────┘
+<span class="d">haiku: 3 of 120 records errored (2.5%) and are excluded from scores.</span>
+
+Baseline: run <span class="c">run-20261120-091500</span> (milestone: "prod 2026-11")
+
+<span class="b">                                  Gates</span>
+┏━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┓
+┃ Judge       ┃ Variant ┃ Rule                ┃ Observed                         ┃ Result ┃
+┡━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━┩
+│ correctness │ haiku   │ min_mean 0.80       │ 0.76 [0.72, 0.80]                │ <span class="r b">FAIL</span>   │
+│ correctness │ haiku   │ max_regression 0.02 │ Δ -0.05 [-0.08, -0.02], p 0.003  │ <span class="r b">FAIL</span>   │
+│ tone        │ haiku   │ max_regression 0.02 │ Δ +0.01 [-0.01, +0.03], p 0.41   │ <span class="g b">PASS</span>   │
+│ –           │ haiku   │ max_error_rate 0.05 │ 0.025 (3 of 120)                 │ <span class="g b">PASS</span>   │
+└─────────────┴─────────┴─────────────────────┴──────────────────────────────────┴────────┘
+<span class="d">p-values in this table are unadjusted.
+  ↳ tone: at 40 scenarios this run could only detect changes larger than ~0.03; a smaller regression would pass.</span>
+
+<span class="r b">✗ 2 of 4 gates failed.</span> Artifacts:
+  /repo/.gavel/evaluations/support-bot/runs/run-20261128-140233/report.html
+  /repo/.gavel/evaluations/support-bot/runs/run-20261128-140233/gates.json
+  /repo/.gavel/evaluations/support-bot/runs/run-20261128-140233/compare_run-20261120-091500.md
+<span class="d">$ echo $?</span>
+<span class="d">3</span></div>
+
+<h1>2. First CI run: no milestone yet</h1>
+<div class="term"><span class="y">! No baseline milestone yet: regression gates skipped. Mark a run with: gavel oneshot milestone --run run-20261128-140233</span>
+<span class="b">                                  Gates</span>
+│ correctness │ haiku   │ min_mean 0.80       │ 0.83 [0.79, 0.87]   │ <span class="g b">PASS</span>   │
+│ correctness │ haiku   │ max_regression 0.02 │ no baseline         │ <span class="y b">SKIP</span>   │
+<span class="g">✓ All 1 evaluated gates passed</span> <span class="d">(1 skipped)</span>
+<span class="d">$ echo $?</span>
+<span class="d">0</span></div>
+
+<h1>3. <code>gavel oneshot compare --eval support-bot --baseline previous</code></h1>
+<div class="term">Candidate  <span class="c">run-20261128-140233</span>  2026-11-28 14:02 UTC
+Baseline   <span class="c">run-20261127-173012</span>  2026-11-27 17:30 UTC  (resolved from 'previous')
+
+<span class="y">! Scenario sets differ: comparing 38 shared scenarios (0 only in baseline, 2 only in candidate).</span>
+<span class="y">! Judge 'tone' changed between runs: deltas may reflect the judge, not the subject.</span>
+
+┏━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Variant ┃ Judge       ┃          Baseline ┃         Candidate ┃     Δ ┃       Δ 95% CI ┃ p (adj) ┃ Verdict                 ┃
+┡━━━━━━━━━╇━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ haiku   │ correctness │ 0.81 [0.77, 0.85] │ 0.76 [0.72, 0.80] │ -0.05 │ [-0.08, -0.02] │   0.003 │ <span class="r">▼ regressed</span>             │
+│ haiku   │ tone        │ 0.91 [0.89, 0.93] │ 0.92 [0.90, 0.94] │ +0.01 │ [-0.01, +0.03] │    0.41 │ <span class="d">= no significant change</span> │
+│ haiku   │ eta_mae ↓   │ 3.40 [2.93, 3.91] │ 3.12 [2.70, 3.58] │ -0.28 │ [-0.61, +0.04] │    0.18 │ <span class="d">= no significant change</span> │
+└─────────┴─────────────┴───────────────────┴───────────────────┴───────┴────────────────┴─────────┴─────────────────────────┘
+<span class="d">↓ lower is better</span>
+
+<span class="b">Top regressions: haiku / correctness</span>
+  refund-07       1.00 → 0.20   -0.80
+  billing-12      0.90 → 0.40   -0.50
+  shipping-03     0.80 → 0.50   -0.30
+
+Wrote:
+  /repo/.gavel/evaluations/support-bot/runs/run-20261128-140233/compare_run-20261127-173012.json
+  /repo/.gavel/evaluations/support-bot/runs/run-20261128-140233/compare_run-20261127-173012.md</div>
+
+<h1>4. <code>gavel judges list</code></h1>
+<div class="term">┏━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━┓
+┃ Type                      ┃ Kind          ┃ Source                  ┃ Needs model ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━┩
+│ deepeval.geval            │ llm           │ built-in                │ yes         │
+│ …                         │               │                         │             │
+│ exact_match               │ scorer        │ built-in                │ no          │
+│ json_schema               │ scorer        │ built-in                │ no          │
+│ python                    │ plugin        │ built-in                │ no          │
+│ classifier                │ deterministic │ built-in                │ no          │
+│ acme.pii_leak             │ scorer        │ acme-gavel-scorers 1.2.0│ no          │
+└───────────────────────────┴───────────────┴─────────────────────────┴─────────────┘
+
+<span class="b">                              Rejected plugins</span>
+┏━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Type  ┃ Source                  ┃ Reason                                                           ┃
+┡━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ <span class="y">regex</span> │ acme-gavel-scorers 1.2.0│ Entry-point judge types must be namespaced, e.g. 'acme.regex'    │
+└───────┴─────────────────────────┴──────────────────────────────────────────────────────────────────┘
+<span class="d">Custom judges: type "python" with config.callable "judges/my_judge.py:score", or register
+an entry point in the "gavel_ai.judges" group.</span></div>
+</body>
+</html>
