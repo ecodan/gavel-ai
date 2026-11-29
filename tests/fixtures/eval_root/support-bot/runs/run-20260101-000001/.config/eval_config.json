@@ -1,0 +1,56 @@
+{
+  "eval_name": "support-bot",
+  "eval_type": "oneshot",
+  "test_subject_type": "local",
+  "test_subjects": [
+    {
+      "prompt_name": "support",
+      "judges": [
+        {
+          "name": "correctness",
+          "type": "deepeval.geval",
+          "config": {
+            "criteria": "Is the answer correct?",
+            "evaluation_steps": [
+              "Compare"
+            ],
+            "threshold": 0.5,
+            "model": "haiku"
+          }
+        },
+        {
+          "name": "ext-judge",
+          "type": "external",
+          "protocol": "script",
+          "system_id": "ext-judge",
+          "config": {
+            "command": [
+              "python",
+              "judge.py"
+            ]
+          }
+        },
+        {
+          "name": "label_acc",
+          "type": "classifier",
+          "config": {
+            "prediction_field": "label",
+            "actual_field": "gold",
+            "report_metric": "accuracy"
+          }
+        }
+      ]
+    }
+  ],
+  "variants": [
+    "haiku",
+    "sonnet"
+  ],
+  "scenarios": {
+    "source": "file.local",
+    "name": "scenarios.json"
+  },
+  "execution": {
+    "trials": 2
+  }
+}

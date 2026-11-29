@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 import gavel_ai
 from gavel_ai.cli.commands.oneshot import app as oneshot_app
+from gavel_ai.core.score_table import load_score_table
 from gavel_ai.core.steps.judge_runner import JudgeRunnerStep
 from gavel_ai.core.steps.scenario_processor import ScenarioProcessorStep
 from gavel_ai.core.workflows.oneshot import OneShotWorkflow
@@ -168,6 +169,10 @@ async def test_run_persists_every_judge_kind(eval_builder: Any, fake_llm: Any) -
     assert manifest["trials"] == 3
     assert manifest["scenario_count"] == 4
     assert manifest["gavel_version"] == gavel_ai.__version__
+
+    table = load_score_table(run_dir)
+    assert len(table.rows) == 24 and table.trials == 3
+    assert {s.variant_id for s in table.population} == {"a", "b"}
 
 
 @pytest.mark.integration

@@ -1,0 +1,13 @@
+{
+  "timestamp": "2026-01-02T10:00:00+00:00",
+  "run_id": "run-20260102-000001",
+  "eval_name": "support-bot",
+  "scenario_count": 4,
+  "variant_count": 2,
+  "trials": 2,
+  "gavel_version": "0.3.0",
+  "judge_count": 3,
+  "status": "partial",
+  "completed_count": 15,
+  "failed_count": 1
+}

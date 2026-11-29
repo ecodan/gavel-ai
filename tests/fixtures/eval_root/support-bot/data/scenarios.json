@@ -1,0 +1,34 @@
+[
+  {
+    "id": "s1",
+    "input": {
+      "question": "question 1",
+      "gold": "yes"
+    },
+    "expected_behavior": "answer 1"
+  },
+  {
+    "id": "s2",
+    "input": {
+      "question": "question 2",
+      "gold": "no"
+    },
+    "expected_behavior": "answer 2"
+  },
+  {
+    "id": "s3",
+    "input": {
+      "question": "question 3",
+      "gold": "yes"
+    },
+    "expected_behavior": "answer 3"
+  },
+  {
+    "id": "s4",
+    "input": {
+      "question": "question 4",
+      "gold": "no"
+    },
+    "expected_behavior": "answer 4"
+  }
+]
