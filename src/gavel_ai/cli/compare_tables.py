@@ -43,18 +43,18 @@ def print_compare_header(
     console.print()
 
 
-def comparison_table(result: CompareResult) -> Table:
+def comparison_table(result: CompareResult, narrow: bool = False) -> Table:
     """One row per (variant, judge): baseline, candidate, delta, interval, p and verdict."""
     level: float = round(result.ci_level * 100, 1)
-    table = Table()
-    table.add_column("Variant", style="cyan", no_wrap=True)
-    table.add_column("Judge", no_wrap=True)
-    table.add_column("Baseline", justify="right")
-    table.add_column("Candidate", justify="right")
-    table.add_column("Δ", justify="right")
-    table.add_column(f"Δ {level:g}% CI", justify="right")
-    table.add_column("p (adj)", justify="right")
-    table.add_column("Verdict", no_wrap=True)
+    table = Table(collapse_padding=narrow, pad_edge=not narrow)
+    table.add_column("Variant", style="cyan", overflow="fold", min_width=7)
+    table.add_column("Judge", overflow="fold", min_width=5)
+    table.add_column("Baseline", justify="right", no_wrap=True, min_width=8)
+    table.add_column("Candidate", justify="right", no_wrap=True, min_width=9)
+    table.add_column("Δ", justify="right", no_wrap=True, min_width=5)
+    table.add_column(f"Δ {level:g}% CI", justify="right", min_width=8)
+    table.add_column("p (adj)", justify="right", min_width=7)
+    table.add_column("Verdict", min_width=11)
     for c in result.comparisons:
         style: str = _VERDICT_STYLE[c.verdict]
         table.add_row(
@@ -77,7 +77,7 @@ def print_compare(console: Console, result: CompareResult) -> None:
     if result.warnings:
         console.print()
     if result.comparisons:
-        console.print(comparison_table(result))
+        console.print(comparison_table(result, narrow=console.width < 110))
         if any(not c.higher_is_better for c in result.comparisons):
             console.print("[dim]↓ lower is better[/dim]")
     else:

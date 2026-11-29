@@ -166,6 +166,8 @@ def gates_footer(report: GateReport) -> str:
     skipped: int = report.count("skip")
     if failed:
         return f"[bold red]✗ {failed} of {total} gates failed.[/bold red]"
+    if skipped == total:
+        return f"[yellow]No gates evaluated[/yellow] [dim]({skipped} skipped)[/dim]"
     if skipped:
         return (
             f"[green]✓ All {total - skipped} evaluated gates passed[/green] [dim]({skipped} skipped)[/dim]"
