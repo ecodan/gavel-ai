@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Mapping, Optional, Sequence, Tuple
+from warnings import catch_warnings, simplefilter
 
 import numpy as np
 from pydantic import BaseModel, Field, ValidationError
@@ -217,13 +218,15 @@ class _PopulationMetric:
                 if self.use_probabilities
                 else None
             )
-            return compute_population_metric(
-                self.metric,
-                np.concatenate([c.y_true for c in clusters]).tolist(),
-                np.concatenate([c.y_pred for c in clusters]).tolist(),
-                probabilities=probabilities,
-                params=self.params,
-            )
+            with catch_warnings():
+                simplefilter("ignore")  # sklearn UndefinedMetricWarning on degenerate resamples
+                return compute_population_metric(
+                    self.metric,
+                    np.concatenate([c.y_true for c in clusters]).tolist(),
+                    np.concatenate([c.y_pred for c in clusters]).tolist(),
+                    probabilities=probabilities,
+                    params=self.params,
+                )
         except Exception as e:  # noqa: BLE001 - a metric undefined on a resample is a NaN draw
             logger.debug(f"population metric '{self.metric}' undefined on a resample: {e}")
             return float("nan")
@@ -766,7 +769,7 @@ def compute_run_stats(
         comparisons = _within_run_comparisons(layout, specs, variants, cfg, warnings)
         span.set_attribute("n_cells", len(judges))
         span.set_attribute("n_scenarios", max((j.n_scenarios for j in judges), default=0))
-    (log or logger).info(
+    (log or logger).debug(
         f"Computed statistics for {len(judges)} judge cells in {time.perf_counter() - started:.2f}s"
     )
     return RunStats(

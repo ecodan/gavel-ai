@@ -208,3 +208,12 @@ def test_markdown_handles_insufficient_data(eval_dir: Path) -> None:
     result = pair(eval_dir, {"a": {"j": {"s0": 0.5}}}, {"a": {"j": {"s0": 0.4}}})
     md = render_compare_markdown(result)
     assert "n/a" in md and "? insufficient data" in md
+
+
+def test_legacy_baseline_without_specs_does_not_warn_judge_changed(eval_dir: Path) -> None:
+    b = write_run(eval_dir, "run-20260101-000001", {"a": {"tone": varied(10, 0.8)}},
+                  specs=False, snapshot_variants=False)
+    c = write_run(eval_dir, "run-20260102-000001", {"a": {"tone": varied(10, 0.8)}},
+                  hashes={"tone": "new"})
+    result = compare_runs(b, c, CFG)
+    assert not any("changed between runs" in w for w in result.warnings)
