@@ -116,10 +116,19 @@ Population-level results of deterministic judges (`classifier`, `regression`), c
 | `variant_id` | `string \| null` | Variant the metric was computed for |
 | `population_score` | `float \| null` | The metric over all non-skipped samples; `null` when every sample was skipped |
 | `higher_is_better` | `boolean` | Score direction of `report_metric` |
-| `details` | `object \| null` | Reserved for per-class details |
+| `details` | `object \| null` | `ClassifierDetails` for classifier results (below); `null` for regression or when every sample was skipped |
 | `samples` | `object[]` | Per-sample results (below) |
 
-Sample fields: `scenario_id`, `trial`, `prediction`, `actual` (classifier: **normalized** labels, `strip().lower()`; regression: `str(float)`), `match` (classifier), `raw_score` (regression signed error), `probability` (reserved), `skip_reason` (non-null for skipped samples; skipped samples are excluded from the metric).
+Sample fields: `scenario_id`, `trial`, `prediction`, `actual` (classifier: **normalized** labels, `strip().lower()`; regression: `str(float)`), `match` (classifier), `raw_score` (regression signed error), `probability` (classifier with `probability_field`: scalar, or `{label: probability}` with normalized keys), `skip_reason` (non-null for skipped samples; skipped samples are excluded from the metric).
+
+`details` shape (labels are the normalized labels; matrix rows are actual, columns predicted, both in `labels` order; the matrix total equals the number of non-skipped samples):
+
+```json
+{"labels": ["no", "yes"],
+ "per_class": {"no": {"precision": 0.5, "recall": 1.0, "f1": 0.67, "support": 1.0}, "yes": {...}},
+ "confusion_matrix": [[1, 1], [0, 1]],
+ "average": "weighted"}
+```
 
 The file is rewritten on every judge pass, and always present after one (with `"results": []` when no deterministic judge is configured).
 

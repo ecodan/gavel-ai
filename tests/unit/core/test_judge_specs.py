@@ -63,7 +63,7 @@ def test_kinds_thresholds_and_direction(eval_builder: Any) -> None:
     assert specs["plug"].kind == "plugin" and specs["plug"].threshold == 0.9
     assert specs["acc"].kind == "deterministic" and specs["acc"].higher_is_better is False
     assert specs["acc"].report_metric == "mean_absolute_error" and specs["acc"].threshold is None
-    assert specs["fb"].metric_params == {"beta": 2.0}
+    assert specs["fb"].metric_params == {"average": "weighted", "beta": 2.0}
     assert specs["ext-sys"].kind == "external"
 
 

@@ -574,6 +574,7 @@
                         {% endfor %}
                     </tbody>
                 </table>
+                {% include "_classifier_details.html" %}
                 {% elif result.judge_type == "regression" %}
                 <table>
                     <thead>
