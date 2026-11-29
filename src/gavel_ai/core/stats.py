@@ -41,12 +41,19 @@ def _chunk_rows(n: int) -> int:
     return max(1, _CHUNK_ELEMENTS // max(n, 1))
 
 
-def _percentile_summary(
+def percentile_summary(
     samples: np.ndarray, level: float
-) -> Tuple[float, float, float]:
+) -> Optional[Tuple[float, float, float]]:
+    """Percentile interval and SE of bootstrap ``samples``; non-finite draws are ignored.
+
+    ``None`` when fewer than 2 finite draws remain (e.g. a metric undefined on resamples).
+    """
+    finite: np.ndarray = samples[np.isfinite(samples)]
+    if len(finite) < 2:
+        return None
     alpha: float = (1.0 - level) / 2.0
-    lo, hi = np.quantile(samples, [alpha, 1.0 - alpha])
-    return float(lo), float(hi), float(np.std(samples, ddof=1))
+    lo, hi = np.quantile(finite, [alpha, 1.0 - alpha])
+    return float(lo), float(hi), float(np.std(finite, ddof=1))
 
 
 def bootstrap_means(m: np.ndarray, *, b: int, rng: np.random.Generator) -> np.ndarray:
@@ -73,7 +80,7 @@ def bootstrap_mean_ci_se(
     if float(np.ptp(m)) == 0.0:
         v: float = float(m[0])
         return v, v, 0.0
-    return _percentile_summary(bootstrap_means(m, b=b, rng=rng), level)
+    return percentile_summary(bootstrap_means(m, b=b, rng=rng), level)
 
 
 def bootstrap_mean_ci(
@@ -95,7 +102,8 @@ def bootstrap_statistic_ci_se(
     """Cluster bootstrap of an arbitrary statistic: ``(lo, hi, se)``.
 
     ``fn`` receives the resampled clusters (a list, with repeats) and returns the
-    statistic recomputed on them. ``None`` for fewer than 2 clusters.
+    statistic recomputed on them (``nan`` marks an undefined resample and is ignored).
+    ``None`` for fewer than 2 clusters.
     """
     n: int = len(clusters)
     if n < 2:
@@ -104,7 +112,7 @@ def bootstrap_statistic_ci_se(
     for i in range(b):
         idx = rng.integers(0, n, n)
         samples[i] = fn([clusters[j] for j in idx])
-    return _percentile_summary(samples, level)
+    return percentile_summary(samples, level)
 
 
 def bootstrap_statistic_ci(

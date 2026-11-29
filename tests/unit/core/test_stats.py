@@ -81,6 +81,24 @@ class TestBootstrapStatistic:
         assert lo < 14.5 < hi
         assert se > 0
 
+    def test_undefined_resamples_are_ignored(self) -> None:
+        clusters = [1.0, 2.0, 3.0, 4.0]
+        calls = {"n": 0}
+
+        def flaky(c: object) -> float:
+            calls["n"] += 1
+            return float("nan") if calls["n"] % 2 else 2.5
+
+        lo, hi, se = stats.bootstrap_statistic_ci_se(
+            clusters, flaky, b=100, level=0.95, rng=rng()
+        ) or (0, 0, 0)
+        assert (lo, hi, se) == (2.5, 2.5, 0.0)
+
+    def test_all_resamples_undefined_is_none(self) -> None:
+        assert stats.bootstrap_statistic_ci_se(
+            [1.0, 2.0], lambda c: float("nan"), b=50, level=0.95, rng=rng()
+        ) is None
+
     def test_ci_wrapper_and_too_few_clusters(self) -> None:
         assert stats.bootstrap_statistic_ci(
             [1.0], lambda c: float(np.mean(c)), b=100, level=0.95, rng=rng()
