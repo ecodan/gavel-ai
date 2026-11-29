@@ -835,3 +835,15 @@ async def test_run_compare_gate_fails_with_exit_3(tmp_path: Path) -> None: ...
 - **`prepare_judge_configs` must not mutate the cached eval config.** The current inline code does; a test asserts the config object read from the context is unchanged after preparation.
 - **Template contention** on `oneshot.html` across P1/P2/P5. Keep P1's edit minimal; P5 uses a separate partial. The Eval Summary block exists twice in the template today (the per-subject branch and the flat branch); P1 folds the judge and deterministic tables into Jinja macros first, so later partitions edit one copy.
 - **Permutation p-value floor:** with `P = 10,000` the smallest p is ~1e-4, so Holm-adjusted p for many judges can be floored. This is documented, and adequate for α = 0.05.
+
+---
+
+## Reflect: P4 `feat/scorer-library` (implementation notes)
+
+- `JudgeRegistry.kind_of_class()` falls back to `"deterministic"` for any class whose MRO contains `DeterministicMetric` when no `kind` ClassVar is declared (P1 has not merged yet); `getattr(cls, "kind", "llm")` otherwise. Added `JudgeRegistry.kind_of(type)`.
+- A rejected entry point with a built-in name (e.g. un-namespaced `regex`) is recorded in `_rejected`, but `create()` checks `_registry` first, so the built-in still works. `describe()` lists the rejected row with `status: "rejected"` (kind/source/needs_model are `None`).
+- Scorer config keys (`schema_path` confinement, `callable` confinement) read `_gavel_eval_dir` from the judge's `config` dict, which P1's `prepare_judge_configs()` injects into every judge config.
+- `json_schema` with an unresolvable `$ref` (remote retrieval is disabled) scores 0.0 with reasoning and logs ERROR rather than raising.
+- `PythonJudge.preflight` forwards to a delegated `Judge` subclass's `preflight` if it defines one (function targets have none).
+- `tests/integration/test_oneshot_e2e.py` registered a dummy `exact_match`; it now registers `dummy.exact_match`, because `exact_match` is a real built-in.
+- Deferred to after P1 merges (task 30): drop the test's own `_gavel_eval_dir` injection and add the "scenario lacks expected value fails validation before any model call" case.
