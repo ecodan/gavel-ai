@@ -34,6 +34,7 @@ Run artifacts are stored under `.gavel/evaluations/{eval_name}/runs/{run_id}/`.
         ├── results_judged.jsonl        # One entry per raw record, with judges[] (rewritten on every judge pass)
         ├── results_deterministic.json  # Population metrics (classifier / regression) per variant
         ├── judge_specs.json            # The judges that produced the scores
+        ├── run_stats.json              # Per-variant error counts, score CIs and within-run comparisons
         ├── manifest.json               # Run summary, milestone flags
         ├── telemetry.jsonl             # TelemetrySpan records
         ├── run_metadata.json           # Run summary
@@ -147,6 +148,29 @@ Describes the judges that produced the scores of a run, written on every judge p
 `config_hash` covers `type`, effective threshold, `criteria`, `evaluation_steps`, the resolved `model` and `config`, plus the content hash of any file the config names inside the eval directory (`callable` targets and keys ending in `_path`). It excludes `_gavel_*` keys, `api_key` and `base_url`, so rotating a key or moving the repository does not change it, while editing a `config_ref` TOML, Markdown file, schema or plugin does. Scenario edits do not change it.
 
 Readers fall back to the run's `.config/eval_config.json` snapshot, then to the current eval config, when the file is absent (runs from before this change), logging a warning.
+
+---
+
+## run_stats.json
+
+Statistics of a run, written by the report step on every judge pass (`oneshot run` and `oneshot judge`) after the results are persisted and before the report is rendered. If computing it fails, the error is logged, the file is omitted (a stale one is removed), and the report shows bare means. `oneshot report` and `oneshot analyze` read it when it is current and recompute in memory otherwise.
+
+The file holds no timestamps or durations, so recomputing a run is byte-identical. Cells are in config order (variants, then judges). It is reused only while its `stats_config` equals the eval config's `stats` and no scoring input is newer.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `schema_version` | `1` | |
+| `run_id` | `string` | |
+| `trials` | `integer` | Trials per (scenario, variant) |
+| `stats_config` | `StatsConfig` | The settings used; a mismatch with the current config means stale |
+| `variants[]` | `VariantStats` | `variant_id`, `model_version`, `n_records`, `n_errors`, `error_rate` — SUT errors over the raw records |
+| `judges[]` | `JudgeStats` | One per (variant, judge), see below |
+| `comparisons[]` | `PairedComparison` | Within-run: every non-reference variant against `stats.reference_variant`, per judge |
+| `warnings[]` | `string` | e.g. `a / j: no scored records`, scenarios excluded because one side errored |
+
+`JudgeStats`: `variant_id`, `judge_id`, `kind`, `higher_is_better`, `n_scenarios`, `n_records` (scored trials), `n_errors` (errored records; skipped samples for population metrics), `mean` (mean of per-scenario means; for a population metric, the metric on all samples, equal to `population_score`), `std` (across scenarios), `ci_low`/`ci_high`, `threshold`, `pass_rate` with `pass_ci_low`/`pass_ci_high` (share of trials with `score >= threshold`; `null` without a threshold), `flake_rate` (share of multi-trial scenarios whose trials disagree on pass/fail), `within_scenario_std` (pooled, `ddof=1`), `se` (bootstrap standard error of the mean), `mde` (`2.8 x se`), `population` (`true` for classifier/regression metrics). Errored records never enter a mean; a cell with none has `n_scenarios: 0` and null statistics. Intervals are `null` below 2 scenarios.
+
+`PairedComparison`: `judge_id`, `kind`, `higher_is_better`, `baseline_variant`, `candidate_variant`, `baseline_run`/`candidate_run` (cross-run compare only), `n_paired`, `baseline_mean`, `candidate_mean` (both over the paired scenarios), `delta` (`candidate - baseline`), `delta_ci_low`/`delta_ci_high`, `p_value` (two-sided permutation, unadjusted), `p_adjusted` (Holm across the judges of one variant pair), `se`, `mde` (of the delta), `n_excluded_errors` (scenarios scored on one side only), `verdict` (`improved` | `regressed` | `no_significant_change` | `insufficient_data`), `top_regressions[]` and `top_improvements[]` (up to 5 `{scenario_id, baseline, candidate, delta}`, direction-aware). The verdict applies `higher_is_better`: a lower MAE is `improved`. Fewer than 2 paired scenarios is `insufficient_data`.
 
 ---
 

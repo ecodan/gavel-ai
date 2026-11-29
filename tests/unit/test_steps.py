@@ -52,6 +52,7 @@ class TestValidatorStep:
         mock_eval_config.variants = ["test_model"]
         mock_eval_config.test_subject_type = "local"
         mock_eval_config.execution = None
+        mock_eval_config.stats.reference_variant = None
 
         mock_agents_config = {
             "_models": {"test_model": {"model_version": "gpt-4"}},
@@ -86,6 +87,7 @@ class TestValidatorStep:
         mock_eval_config.variants = ["test_model"]
         mock_eval_config.test_subject_type = "local"
         mock_eval_config.execution = None
+        mock_eval_config.stats.reference_variant = None
 
         mock_agents_config = {"_models": {}}
 
@@ -112,6 +114,7 @@ class TestValidatorStep:
         mock_eval_config.variants = ["test_model"]
         mock_eval_config.test_subject_type = "local"
         mock_eval_config.execution = None
+        mock_eval_config.stats.reference_variant = None
 
         mock_agents_config = {
             "_models": {"test_model": {}},
@@ -142,6 +145,7 @@ class TestValidatorStep:
         mock_eval_config.variants = ["test_model"]
         mock_eval_config.test_subject_type = "local"
         mock_eval_config.execution = None
+        mock_eval_config.stats.reference_variant = None
 
         mock_agents_config = {
             "_models": {"test_model": {"model_version": "gpt-4"}},

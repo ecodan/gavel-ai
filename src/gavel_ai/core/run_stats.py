@@ -219,8 +219,8 @@ class _PopulationMetric:
             )
             return compute_population_metric(
                 self.metric,
-                np.concatenate([c.y_true for c in clusters]),
-                np.concatenate([c.y_pred for c in clusters]),
+                np.concatenate([c.y_true for c in clusters]).tolist(),
+                np.concatenate([c.y_pred for c in clusters]).tolist(),
                 probabilities=probabilities,
                 params=self.params,
             )
@@ -626,6 +626,122 @@ def _default_spec(judge_id: str) -> JudgeSpec:
     return JudgeSpec(judge_id=judge_id, type="unknown", kind="unknown", config_hash="")
 
 
+@dataclass
+class _Layout:
+    """What a table contains, indexed for cell lookups (config order preserved)."""
+
+    cells: Dict[Tuple[str, str], Dict[str, List[float]]]
+    errored: Dict[Tuple[str, str], int]
+    population: Dict[Tuple[str, str], List[PopulationSample]]
+    variants: List[str]
+    judge_ids: List[str]
+
+
+def _layout(table: ScoreTable, specs: Mapping[str, JudgeSpec], variants: Sequence[str]) -> _Layout:
+    errored: Dict[Tuple[str, str], int] = {}
+    for row in table.rows:
+        key = (row.variant_id, row.judge_id)
+        errored[key] = errored.get(key, 0) + (1 if row.errored else 0)
+    population: Dict[Tuple[str, str], List[PopulationSample]] = {}
+    for sample in table.population:
+        population.setdefault((sample.variant_id, sample.metric_id), []).append(sample)
+    present: List[Tuple[str, str]] = [*errored, *population]
+    in_data = {v for v, _ in present}
+    judge_ids: List[str] = list(specs)
+    judge_ids += [j for _, j in present if j not in judge_ids]
+    return _Layout(
+        cells=table.by_cell(),
+        errored=errored,
+        population=population,
+        variants=[v for v in variants if v in in_data] + sorted(in_data - set(variants)),
+        judge_ids=list(dict.fromkeys(judge_ids)),
+    )
+
+
+def _judge_cells(
+    layout: _Layout, specs: Mapping[str, JudgeSpec], cfg: StatsConfig, warnings: List[str]
+) -> List[JudgeStats]:
+    judges: List[JudgeStats] = []
+    for variant in layout.variants:
+        for judge_id in layout.judge_ids:
+            spec = specs.get(judge_id) or _default_spec(judge_id)
+            key = (variant, judge_id)
+            if key in layout.population and spec.report_metric:
+                judges.append(
+                    _population_cell_stats(variant, spec, layout.population[key], cfg, warnings)
+                )
+            elif key in layout.errored:
+                row = _record_cell_stats(
+                    variant, spec, layout.cells.get(key, {}), layout.errored[key], cfg
+                )
+                judges.append(row)
+                if row.n_scenarios == 0:
+                    warnings.append(f"{variant} / {judge_id}: no scored records")
+    return judges
+
+
+def _variant_pair_family(
+    layout: _Layout,
+    specs: Mapping[str, JudgeSpec],
+    reference: str,
+    variant: str,
+    cfg: StatsConfig,
+) -> List[PairedComparison]:
+    """Every judge's comparison of ``variant`` against ``reference`` (before Holm)."""
+    family: List[PairedComparison] = []
+    for judge_id in layout.judge_ids:
+        spec = specs.get(judge_id) or _default_spec(judge_id)
+        base_key, cand_key = (reference, judge_id), (variant, judge_id)
+        if spec.report_metric and base_key in layout.population and cand_key in layout.population:
+            family.append(
+                compare_population_cells(
+                    layout.population[base_key],
+                    layout.population[cand_key],
+                    spec,
+                    baseline_variant=reference,
+                    candidate_variant=variant,
+                    cfg=cfg,
+                )
+            )
+        elif base_key in layout.errored and cand_key in layout.errored:
+            family.append(
+                compare_record_cells(
+                    layout.cells.get(base_key, {}),
+                    layout.cells.get(cand_key, {}),
+                    judge_id=judge_id,
+                    kind=spec.kind,
+                    higher_is_better=spec.higher_is_better,
+                    baseline_variant=reference,
+                    candidate_variant=variant,
+                    cfg=cfg,
+                )
+            )
+    return family
+
+
+def _within_run_comparisons(
+    layout: _Layout,
+    specs: Mapping[str, JudgeSpec],
+    variants: Sequence[str],
+    cfg: StatsConfig,
+    warnings: List[str],
+) -> List[PairedComparison]:
+    reference: str = cfg.reference_variant or (variants[0] if variants else "")
+    if reference not in layout.variants:
+        return []
+    comparisons: List[PairedComparison] = []
+    for variant in (v for v in layout.variants if v != reference):
+        family = _variant_pair_family(layout, specs, reference, variant, cfg)
+        comparisons.extend(finalize_comparisons(family, cfg))
+        excluded: int = max((c.n_excluded_errors for c in family), default=0)
+        if excluded:
+            warnings.append(
+                f"{variant} vs {reference}: {excluded} scenarios errored on one side "
+                "only and are excluded from deltas"
+            )
+    return comparisons
+
+
 def compute_run_stats(
     table: ScoreTable,
     specs: Mapping[str, JudgeSpec],
@@ -633,101 +749,24 @@ def compute_run_stats(
     cfg: StatsConfig,
     *,
     raw_records: Optional[Sequence[Mapping[str, Any]]] = None,
+    log: Optional[logging.Logger] = None,
 ) -> RunStats:
     """Compute every statistic of a run.
 
     Cells are emitted in config order (variants, then judges in spec order). Errored
     rows never enter a mean. ``raw_records`` supplies the SUT error counts; without it
-    they are approximated from the table.
+    they are approximated from the table. ``log`` receives the timing line (default: the
+    module logger).
     """
     started: float = time.perf_counter()
+    warnings: List[str] = []
     with tracer.start_as_current_span("stats.compute") as span:
-        cells = table.by_cell()
-        errored: Dict[Tuple[str, str], int] = {}
-        keys: List[Tuple[str, str]] = []
-        for row in table.rows:
-            k = (row.variant_id, row.judge_id)
-            if k not in errored:
-                errored[k] = 0
-                keys.append(k)
-            errored[k] += 1 if row.errored else 0
-        population: Dict[Tuple[str, str], List[PopulationSample]] = {}
-        for s in table.population:
-            population.setdefault((s.variant_id, s.metric_id), []).append(s)
-
-        data_variants = {k[0] for k in [*keys, *population]}
-        ordered_variants = [v for v in variants if v in data_variants] + sorted(
-            data_variants - set(variants)
-        )
-        judge_ids: List[str] = list(specs)
-        for _, j in [*keys, *population]:
-            if j not in judge_ids:
-                judge_ids.append(j)
-
-        warnings: List[str] = []
-        judges: List[JudgeStats] = []
-        for variant in ordered_variants:
-            for judge_id in judge_ids:
-                spec = specs.get(judge_id) or _default_spec(judge_id)
-                if (variant, judge_id) in population and spec.report_metric:
-                    judges.append(
-                        _population_cell_stats(variant, spec, population[(variant, judge_id)], cfg, warnings)
-                    )
-                elif (variant, judge_id) in errored:
-                    row = _record_cell_stats(
-                        variant, spec, cells.get((variant, judge_id), {}), errored[(variant, judge_id)], cfg
-                    )
-                    judges.append(row)
-                    if row.n_scenarios == 0:
-                        warnings.append(f"{variant} / {judge_id}: no scored records")
-
-        comparisons: List[PairedComparison] = []
-        reference: str = cfg.reference_variant or (variants[0] if variants else "")
-        if reference in ordered_variants:
-            for variant in ordered_variants:
-                if variant == reference:
-                    continue
-                family: List[PairedComparison] = []
-                for judge_id in judge_ids:
-                    spec = specs.get(judge_id) or _default_spec(judge_id)
-                    if spec.report_metric and (reference, judge_id) in population and (
-                        variant,
-                        judge_id,
-                    ) in population:
-                        family.append(
-                            compare_population_cells(
-                                population[(reference, judge_id)],
-                                population[(variant, judge_id)],
-                                spec,
-                                baseline_variant=reference,
-                                candidate_variant=variant,
-                                cfg=cfg,
-                            )
-                        )
-                    elif (reference, judge_id) in errored and (variant, judge_id) in errored:
-                        family.append(
-                            compare_record_cells(
-                                cells.get((reference, judge_id), {}),
-                                cells.get((variant, judge_id), {}),
-                                judge_id=judge_id,
-                                kind=spec.kind,
-                                higher_is_better=spec.higher_is_better,
-                                baseline_variant=reference,
-                                candidate_variant=variant,
-                                cfg=cfg,
-                            )
-                        )
-                comparisons.extend(finalize_comparisons(family, cfg))
-                excluded: int = max((c.n_excluded_errors for c in family), default=0)
-                if excluded:
-                    warnings.append(
-                        f"{variant} vs {reference}: {excluded} scenarios errored on one side "
-                        "only and are excluded from deltas"
-                    )
-
+        layout = _layout(table, specs, variants)
+        judges = _judge_cells(layout, specs, cfg, warnings)
+        comparisons = _within_run_comparisons(layout, specs, variants, cfg, warnings)
         span.set_attribute("n_cells", len(judges))
         span.set_attribute("n_scenarios", max((j.n_scenarios for j in judges), default=0))
-    logger.info(
+    (log or logger).info(
         f"Computed statistics for {len(judges)} judge cells in {time.perf_counter() - started:.2f}s"
     )
     return RunStats(
@@ -775,6 +814,7 @@ def load_or_compute_run_stats(
     variants: Optional[Sequence[str]] = None,
     force: bool = False,
     fallback_eval_config: Optional[EvalConfig] = None,
+    log: Optional[logging.Logger] = None,
 ) -> RunStats:
     """Return the run's statistics, reusing ``run_stats.json`` when it is current.
 
@@ -791,6 +831,8 @@ def load_or_compute_run_stats(
         force: Recompute even when the stored file is current (a judge pass just ran).
         fallback_eval_config: Used to derive judge specs when the run has no
             ``judge_specs.json`` and no config snapshot.
+        log: Logger for progress and warnings (default: the module logger). CLI callers
+            pass the application logger.
     """
     stats_file: Path = run_dir / RUN_STATS_FILE
     if stats_file.exists() and not force:
@@ -799,7 +841,7 @@ def load_or_compute_run_stats(
             if stored.stats_config == cfg and not _stale(stats_file, run_dir):
                 return stored
         except (ValidationError, ValueError, OSError):
-            logger.warning(f"{stats_file} is unreadable or invalid; recomputing")
+            (log or logger).warning(f"{stats_file} is unreadable or invalid; recomputing")
 
     table: ScoreTable = load_score_table(run_dir)
     raw: Optional[List[Dict[str, Any]]] = _read_raw_records(run_dir)
@@ -807,9 +849,12 @@ def load_or_compute_run_stats(
     for source in (raw or []):
         if source["variant_id"] not in order:
             order.append(source["variant_id"])
-    result = compute_run_stats(
-        table, load_judge_specs(run_dir, fallback_eval_config), order, cfg, raw_records=raw
-    )
+    scored: bool = (run_dir / "results_judged.jsonl").exists() or (
+        run_dir / "results_deterministic.json"
+    ).exists()
+    # Specs only matter for scores; an unjudged run has none, and asking would warn needlessly.
+    specs = load_judge_specs(run_dir, fallback_eval_config) if scored else {}
+    result = compute_run_stats(table, specs, order, cfg, raw_records=raw, log=log)
     if write:
         atomic_write_text(stats_file, json.dumps(result.model_dump(mode="json"), indent=2))
     return result

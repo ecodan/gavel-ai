@@ -13,9 +13,11 @@ from rich.text import Text
 
 from gavel_ai.cli.common import resolve_eval_root, run_async
 from gavel_ai.cli.scaffolding import generate_all_templates
+from gavel_ai.cli.stats_tables import STATS_UNAVAILABLE, print_scores, print_variant_comparison
 from gavel_ai.core.contexts import LocalFileSystemEvalContext, LocalRunContext
 from gavel_ai.core.exceptions import ConfigError, ResourceNotFoundError, ValidationError
 from gavel_ai.core.run_metrics import RunMetrics, compute_run_metrics
+from gavel_ai.core.run_stats import load_or_compute_run_stats
 from gavel_ai.core.steps.judge_runner import JudgeRunnerStep
 from gavel_ai.core.steps.report_runner import ReportRunnerStep
 from gavel_ai.core.workflows.oneshot import OneShotWorkflow
@@ -98,6 +100,34 @@ def _print_run_summary(run_ctx: LocalRunContext, eval_ctx: LocalFileSystemEvalCo
     if judge_count > 0:
         console.print(f"   Judges: [cyan]{judge_count}[/cyan]")
     console.print(f"   Report: {run_ctx.run_dir / 'report.html'}")
+
+
+def _print_stats(
+    run_dir: Path, eval_ctx: LocalFileSystemEvalContext, *, comparison: bool = True
+) -> None:
+    """Print the Scores table (and Variant comparison) for a run; never raises.
+
+    Reads ``run_stats.json`` when current, else recomputes in memory. A failure prints one
+    yellow line (the details are in the log) so the command's own result stands.
+    """
+    try:
+        eval_config = eval_ctx.eval_config.read()
+        run_stats = load_or_compute_run_stats(
+            run_dir,
+            eval_config.stats,
+            write=False,
+            variants=list(eval_config.variants),
+            fallback_eval_config=eval_config,
+            log=app_logger,
+        )
+    except Exception:  # noqa: BLE001 - statistics are best-effort in the CLI
+        app_logger.error(f"Could not compute run statistics for {run_dir.name}", exc_info=True)
+        console.print(f"[yellow]{STATS_UNAVAILABLE}[/yellow]")
+        return
+    console.print()
+    print_scores(console, run_stats)
+    if comparison:
+        print_variant_comparison(console, run_stats)
 
 
 VALID_TEMPLATES = ("default", "classification", "regression", "conversational")
@@ -198,6 +228,7 @@ def run(
         typer.echo("✓ Completed reporting")
 
         _print_run_summary(run_ctx, eval_ctx)
+        _print_stats(run_ctx.run_dir, eval_ctx)
 
     except Exception as e:
         log_path = (workflow.run_ctx.run_dir / "run.log") if workflow.run_ctx else None
@@ -301,6 +332,7 @@ def analyze(
 
         metrics = compute_run_metrics(records)
         _print_run_metrics(run_id, metrics)
+        _print_stats(run_ctx.run_dir, eval_ctx, comparison=False)
 
     except (ConfigError, ResourceNotFoundError, ValidationError) as e:
         typer.secho(f"Error: {e}", fg=typer.colors.RED, err=True)
@@ -335,7 +367,7 @@ def _generate_report(
     if not (run_ctx.results_judged.exists() or run_ctx.results_raw.exists()):
         raise ConfigError(f"No results found for run {run_id}")
 
-    report_input = build_report_input(run_ctx.run_dir, eval_ctx)
+    report_input = build_report_input(run_ctx.run_dir, eval_ctx, app_logger)
 
     templates_dir = Path(__file__).parent.parent.parent / "reporters" / "templates"
     reporter_config = ReporterConfig(

@@ -235,7 +235,7 @@ class TestPopulationMetrics:
             return real(*a, **k)
 
         monkeypatch.setattr(rs, "compute_population_metric", counting)
-        preds = [l if i % 5 else ("no" if l == "yes" else "yes") for i, l in enumerate(self.labels)]
+        preds = [lab if i % 5 else ("no" if lab == "yes" else "yes") for i, lab in enumerate(self.labels)]
         cfg = StatsConfig(bootstrap_samples=100, population_bootstrap_samples=150)
         result = rs.compute_run_stats(
             table([], pop_samples("a", "f", self.labels, preds)),
@@ -257,7 +257,7 @@ class TestPopulationMetrics:
             return real(*a, **k)
 
         monkeypatch.setattr(rs, "compute_population_metric", counting)
-        preds = [l if i % 4 else "x" for i, l in enumerate(self.labels)]
+        preds = [lab if i % 4 else "x" for i, lab in enumerate(self.labels)]
         result = rs.compute_run_stats(
             table([], pop_samples("a", "acc", self.labels, preds)),
             {"acc": spec("acc", kind="deterministic", metric="accuracy")}, ["a"], FAST,
@@ -268,8 +268,8 @@ class TestPopulationMetrics:
         assert cell.ci_low < 0.75 < cell.ci_high
 
     def test_fast_and_generic_paths_agree(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        preds_a = [l if i % 4 else "x" for i, l in enumerate(self.labels)]
-        preds_b = [l if i % 8 else "x" for i, l in enumerate(self.labels)]
+        preds_a = [lab if i % 4 else "x" for i, lab in enumerate(self.labels)]
+        preds_b = [lab if i % 8 else "x" for i, lab in enumerate(self.labels)]
         samples = [*pop_samples("a", "acc", self.labels, preds_a),
                    *pop_samples("b", "acc", self.labels, preds_b)]
         specs = {"acc": spec("acc", kind="deterministic", metric="accuracy")}
@@ -302,7 +302,7 @@ class TestPopulationMetrics:
 
     def test_generic_path_paired_comparison_f1(self) -> None:
         labels = ["a", "b", "c"] * 20
-        bad = [l if i % 3 else "c" for i, l in enumerate(labels)]
+        bad = [lab if i % 3 else "c" for i, lab in enumerate(labels)]
         good = list(labels)
         samples = [*pop_samples("x", "f", labels, bad), *pop_samples("y", "f", labels, good)]
         cfg = StatsConfig(bootstrap_samples=100, population_bootstrap_samples=200, permutation_samples=100)
@@ -339,7 +339,7 @@ class TestPopulationMetrics:
 
     def test_labels_encoded_and_params_mapped(self) -> None:
         labels = ["pos", "neg"] * 15
-        preds = [l if i % 3 else "neg" for i, l in enumerate(labels)]
+        preds = [lab if i % 3 else "neg" for i, lab in enumerate(labels)]
         seen: List[Any] = []
         real = rs.compute_population_metric
 
@@ -377,7 +377,7 @@ class TestPopulationMetrics:
                                  {"p": spec("p", kind="deterministic", metric="custom")}, ["a"], FAST)
         finally:
             mod.compute_population_metric = real
-        assert seen[0][0] == "O" and seen[0][1] == [[0.1, 0.9]] * 10
+        assert seen[0][0] == "U" and seen[0][1] == [[0.1, 0.9]] * 10
 
     def test_metric_failure_on_resamples_gives_none_ci(self) -> None:
         def boom(*a: Any, **k: Any) -> float:
