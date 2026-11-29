@@ -5,6 +5,7 @@ from typing import Any, Dict
 
 import pytest
 
+from gavel_ai.core.steps.judge_runner import JudgeRunnerStep
 from gavel_ai.core.steps.scenario_processor import ScenarioProcessorStep
 
 LOGGER = logging.getLogger("test")
@@ -66,3 +67,33 @@ async def test_no_execution_block_means_one_trial(eval_builder: Any, fake_llm: A
     assert ctx.processor_results is not None
     assert {r.trial for r in ctx.processor_results} == {0}
     assert len(ctx.processor_results) == 4
+
+
+@pytest.mark.integration
+async def test_deterministic_metrics_are_per_variant(eval_builder: Any, fake_llm: Any) -> None:
+    """Variant a always right, variant b always wrong -> 1.0 / 0.0 with variant_id set."""
+    scenarios = [{"id": f"s{i}", "input": {"text": "t", "gold": "yes"}} for i in range(4)]
+    judge = {"name": "acc", "type": "classifier",
+             "config": {"prediction_field": "label", "actual_field": "gold",
+                        "report_metric": "accuracy"}}
+    fixture = eval_builder(
+        models={"m": dict(BASE_MODEL)},
+        agents={"a": {"model_id": "m", "prompt": "default:v1"},
+                "b": {"model_id": "m", "prompt": "default:v1"}},
+        variants=["a", "b"],
+        judges=[judge],
+        scenarios=scenarios,
+        execution={"trials": 2},
+    )
+    # same model for both variants: answer by prompt order via the agent mock identity
+    answers = iter(["yes"] * 8 + ["no"] * 8)
+    fake_llm.output_fn = lambda model_def, prompt: '{"label": "%s"}' % next(answers)
+    ctx = fixture.run_context()
+    await ScenarioProcessorStep(LOGGER).execute(ctx)
+    ctx.test_subject = "default"
+    await JudgeRunnerStep(LOGGER).execute(ctx)
+    det = ctx.deterministic_metrics
+    assert det["a"]["acc"].population_score == 1.0 and det["a"]["acc"].variant_id == "a"
+    assert det["b"]["acc"].population_score == 0.0 and det["b"]["acc"].variant_id == "b"
+    assert {s.trial for s in det["a"]["acc"].samples} == {0, 1}
+    assert len(det["a"]["acc"].samples) == 8

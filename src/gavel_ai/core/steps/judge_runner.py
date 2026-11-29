@@ -641,25 +641,40 @@ class JudgeRunnerStep(Step):
         # Build scenario lookup map
         scenario_map = {s.id: s for s in scenarios}
 
-        # --- Deterministic metrics ---
-        deterministic_metrics: Dict[str, DeterministicRunResult] = {}
+        # --- Deterministic metrics (one metric instance per variant and config) ---
+        deterministic_metrics: Dict[str, Dict[str, DeterministicRunResult]] = {}
         if det_configs:
-            self.logger.info(f"Running {len(det_configs)} deterministic metric(s) on {len(processor_results)} records")
-            for det_cfg in det_configs:
-                metric: DeterministicMetric = JudgeRegistry.create(det_cfg)
-                for record in processor_results:
-                    scenario = scenario_map.get(record.scenario_id)
-                    if scenario is None:
-                        self.logger.warning(f"Scenario '{record.scenario_id}' not found for deterministic metric '{det_cfg.name}'")
-                        continue
-                    metric.evaluate_sample(record.scenario_id, record.processor_output, scenario)
-                run_result: DeterministicRunResult = metric.compute()
-                deterministic_metrics[det_cfg.name] = run_result
-                self.logger.info(
-                    f"Deterministic metric '{det_cfg.name}': "
-                    f"population_score={run_result.population_score}, "
-                    f"samples={len(run_result.samples)}"
-                )
+            variant_ids: List[str] = list(dict.fromkeys(r.variant_id for r in processor_results))
+            self.logger.info(
+                f"Running {len(det_configs)} deterministic metric(s) on "
+                f"{len(processor_results)} records across {len(variant_ids)} variant(s)"
+            )
+            for variant_id in variant_ids:
+                variant_records = [r for r in processor_results if r.variant_id == variant_id]
+                per_variant: Dict[str, DeterministicRunResult] = {}
+                for det_cfg in det_configs:
+                    metric: DeterministicMetric = JudgeRegistry.create(det_cfg)
+                    for record in variant_records:
+                        scenario = scenario_map.get(record.scenario_id)
+                        if scenario is None:
+                            self.logger.warning(
+                                f"Scenario '{record.scenario_id}' not found for deterministic "
+                                f"metric '{det_cfg.name}'"
+                            )
+                            continue
+                        sample = metric.evaluate_sample(
+                            record.scenario_id, record.processor_output, scenario
+                        )
+                        sample.trial = record.trial
+                    run_result: DeterministicRunResult = metric.compute()
+                    run_result.variant_id = variant_id
+                    per_variant[det_cfg.name] = run_result
+                    self.logger.info(
+                        f"Deterministic metric '{det_cfg.name}' [{variant_id}]: "
+                        f"population_score={run_result.population_score}, "
+                        f"samples={len(run_result.samples)}"
+                    )
+                deterministic_metrics[variant_id] = per_variant
 
         context.deterministic_metrics = deterministic_metrics
 

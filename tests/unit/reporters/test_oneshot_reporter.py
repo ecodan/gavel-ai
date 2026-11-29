@@ -243,7 +243,7 @@ async def test_deterministic_section_rendered(reporter_config):
 
     run = MockRun()
     run.raw_results = []
-    run.deterministic_metrics = {
+    run.deterministic_metrics = {"v1": {
         "label_accuracy": DeterministicRunResult(
             metric_name="label_accuracy",
             judge_type="classifier",
@@ -258,7 +258,7 @@ async def test_deterministic_section_rendered(reporter_config):
                 ),
             ],
         )
-    }
+    }}
     reporter = OneShotReporter(reporter_config)
     html = await reporter.generate(run, "oneshot.html")
 

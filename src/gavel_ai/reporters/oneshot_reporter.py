@@ -208,11 +208,13 @@ class OneShotReporter(Jinja2Reporter):
         det_results: List[DeterministicRunResult] = []
         det_metrics = getattr(run, "deterministic_metrics", None)
         if det_metrics:
-            for v in det_metrics.values():
-                if isinstance(v, DeterministicRunResult):
-                    det_results.append(v)
-                elif isinstance(v, dict):
-                    det_results.append(DeterministicRunResult(**v))
+            # variant -> metric -> result
+            for per_variant in det_metrics.values():
+                for v in per_variant.values():
+                    if isinstance(v, DeterministicRunResult):
+                        det_results.append(v)
+                    elif isinstance(v, dict):
+                        det_results.append(DeterministicRunResult(**v))
 
         # Create ReportData object
         report_data = ReportData(
