@@ -6,13 +6,13 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import pytest
+from run_dir_builder import uniform, write_run
 from typer.testing import CliRunner
 
 from gavel_ai.cli.commands.oneshot import app as oneshot_app
 from gavel_ai.cli.exit_codes import EXIT_GATE_FAILED, EXIT_OK, exit_code_for
 from gavel_ai.core.compare import CompareResult
 from gavel_ai.core.gates import GateReport, GateResult
-from run_dir_builder import uniform, write_run
 
 pytestmark = pytest.mark.unit
 

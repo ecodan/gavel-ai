@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Dict, Optional
 
 import pytest
+from run_dir_builder import Scores, uniform, write_run
 
 from gavel_ai.core.compare import (
     CompareResult,
@@ -15,7 +16,6 @@ from gavel_ai.core.compare import (
 from gavel_ai.core.exceptions import ConfigError
 from gavel_ai.core.gates import GateReport, GateResult
 from gavel_ai.models.config import StatsConfig
-from run_dir_builder import Scores, uniform, write_run
 
 pytestmark = pytest.mark.unit
 

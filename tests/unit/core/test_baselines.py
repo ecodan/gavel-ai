@@ -5,9 +5,9 @@ from pathlib import Path
 from typing import Optional
 
 import pytest
+from run_dir_builder import uniform, write_run
 
 from gavel_ai.core.baselines import display_run_id, list_run_dirs, read_manifest, resolve_baseline
-from run_dir_builder import uniform, write_run
 
 pytestmark = pytest.mark.unit
 

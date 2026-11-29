@@ -364,13 +364,13 @@ def judge(
         raise typer.Exit(code=1) from None
 
 
-class _LiveStderrHandler(logging.StreamHandler):  # type: ignore[type-arg]
+class _LiveStderrHandler(logging.StreamHandler):
     """Stderr handler that looks ``sys.stderr`` up at emit time (safe under CliRunner)."""
 
     def __init__(self) -> None:
         super().__init__()
 
-    @property  # type: ignore[override]
+    @property
     def stream(self) -> Any:
         return sys.stderr
 
