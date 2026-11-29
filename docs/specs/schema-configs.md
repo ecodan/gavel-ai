@@ -68,6 +68,16 @@ with `judges: []`.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `max_concurrent` | `integer` | `5` | Maximum concurrent scenario executions |
+| `trials` | `integer` | `1` | Independent executions of every (scenario, variant) pair, 1-100. Each record carries a `trial` index (0-based). With no `execution` block a run uses one trial. |
+
+When `trials > 1` and a variant's merged `model_parameters` contain `seed`, validation logs a WARNING: trials may return identical samples.
+
+#### Validation rules (`ValidatorStep`)
+
+These fail the run with a `ConfigError` before any model call:
+
+- `variants` must not list the same entry twice (variant keys identify records).
+- Judge ids must be unique across every `test_subjects[].judges[]` entry. A judge's id is its `name`; for an external judge (`protocol` set) it is `system_id` or, if absent, `name`.
 
 ### AsyncConfig
 

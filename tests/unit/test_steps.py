@@ -51,6 +51,7 @@ class TestValidatorStep:
         mock_eval_config.test_subjects = [MagicMock()]
         mock_eval_config.variants = ["test_model"]
         mock_eval_config.test_subject_type = "local"
+        mock_eval_config.execution = None
 
         mock_agents_config = {
             "_models": {"test_model": {"model_version": "gpt-4"}},
@@ -84,6 +85,7 @@ class TestValidatorStep:
         mock_eval_config.test_subjects = [MagicMock()]
         mock_eval_config.variants = ["test_model"]
         mock_eval_config.test_subject_type = "local"
+        mock_eval_config.execution = None
 
         mock_agents_config = {"_models": {}}
 
@@ -109,6 +111,7 @@ class TestValidatorStep:
         mock_eval_config.test_subjects = []
         mock_eval_config.variants = ["test_model"]
         mock_eval_config.test_subject_type = "local"
+        mock_eval_config.execution = None
 
         mock_agents_config = {
             "_models": {"test_model": {}},
@@ -138,6 +141,7 @@ class TestValidatorStep:
         mock_eval_config.test_subjects = [MagicMock()]
         mock_eval_config.variants = ["test_model"]
         mock_eval_config.test_subject_type = "local"
+        mock_eval_config.execution = None
 
         mock_agents_config = {
             "_models": {"test_model": {"model_version": "gpt-4"}},
@@ -183,6 +187,7 @@ def _base_eval_context(variants=None, num_scenarios=1):
 
     mock_eval_config = MagicMock()
     mock_eval_config.test_subject_type = "local"
+    mock_eval_config.execution = None
     mock_eval_config.test_subjects = [mock_test_subject]
     mock_eval_config.variants = variants
     mock_eval_config.async_config = mock_async_config

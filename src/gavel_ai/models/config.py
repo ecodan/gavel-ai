@@ -78,6 +78,13 @@ class JudgeConfig(BaseModel):
         description="Wire-format adapter identifier for external judge transport",
     )
 
+    @property
+    def judge_id(self) -> str:
+        """Id written on this judge's records: ``system_id or name`` for external judges."""
+        if self.protocol in ("http", "script"):
+            return self.system_id or self.name
+        return self.name
+
     @model_validator(mode="after")
     def validate_external_judge_protocol_config(self) -> "JudgeConfig":
         """Validate protocol-specific config sub-shape for external judge configs."""
@@ -143,6 +150,9 @@ class ExecutionConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")  # Forward compatible
 
     max_concurrent: int = Field(5, description="Maximum concurrent executions")
+    trials: int = Field(
+        1, ge=1, le=100, description="Independent executions of each (scenario, variant) pair"
+    )
 
 
 class AsyncConfig(BaseModel):
@@ -407,6 +417,11 @@ class EvalConfig(BaseModel):
                 "Add 'conversational' section with turn_generator configuration"
             )
         return self
+
+
+def get_trials(eval_config: "EvalConfig") -> int:
+    """Number of trials per (scenario, variant); 1 when ``execution`` is not configured."""
+    return eval_config.execution.trials if eval_config.execution else 1
 
 
 class AgentConfig(BaseModel):

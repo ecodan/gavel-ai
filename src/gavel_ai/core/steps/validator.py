@@ -12,11 +12,13 @@ Per Tech Spec 3.9: Extracted from run() lines 126-143.
 """
 
 import logging
-from typing import List
+from collections import Counter
+from typing import Any, Dict, List
 
 from gavel_ai.core.contexts import RunContext
 from gavel_ai.core.exceptions import ConfigError, ValidationError
 from gavel_ai.core.steps.base import Step, StepPhase, ValidationResult
+from gavel_ai.models.config import EvalConfig, get_trials
 
 
 class ValidatorStep(Step):
@@ -32,6 +34,77 @@ class ValidatorStep(Step):
     @property
     def phase(self) -> StepPhase:
         return StepPhase.VALIDATION
+
+    def _fail(
+        self,
+        context: RunContext,
+        errors: List[str],
+        warnings: List[str],
+        message: str,
+        hint: str,
+    ) -> None:
+        """Record a validation failure on the context and raise ConfigError."""
+        errors.append(message)
+        context.validation_result = ValidationResult(
+            is_valid=False, errors=errors, warnings=warnings
+        )
+        raise ConfigError(f"Validation failed: {message} - {hint}")
+
+    def _check_identity_uniqueness(
+        self,
+        eval_config: EvalConfig,
+        context: RunContext,
+        errors: List[str],
+        warnings: List[str],
+    ) -> None:
+        """Reject duplicate variants and duplicate judge ids across all test_subjects."""
+        dup_variants: List[str] = sorted(
+            v for v, n in Counter(eval_config.variants).items() if n > 1
+        )
+        if dup_variants:
+            self._fail(
+                context, errors, warnings,
+                f"duplicate variants {dup_variants} in eval_config.variants",
+                "List each variant once; variant keys identify records",
+            )
+        judge_ids: Counter = Counter(
+            judge.judge_id
+            for subject in eval_config.test_subjects
+            for judge in (subject.judges or [])
+        )
+        dup_judges: List[str] = sorted(j for j, n in judge_ids.items() if n > 1)
+        if dup_judges:
+            self._fail(
+                context, errors, warnings,
+                f"duplicate judge ids {dup_judges} across test_subjects",
+                "Give each judge a unique name (external judges use system_id or name)",
+            )
+
+    def _warn_trials_with_seed(
+        self, eval_config: EvalConfig, agents_config: Dict[str, Any], warnings: List[str]
+    ) -> None:
+        """Warn when trials > 1 and a variant's merged model_parameters pins a seed."""
+        if get_trials(eval_config) <= 1:
+            return
+        models: Dict[str, Any] = agents_config.get("_models", {})
+        for variant in eval_config.variants:
+            params: Dict[str, Any] = {}
+            if variant in models:
+                params = dict(models[variant].get("model_parameters") or {})
+            elif variant in agents_config and isinstance(agents_config[variant], dict):
+                agent: Dict[str, Any] = agents_config[variant]
+                base: Dict[str, Any] = models.get(agent.get("model_id"), {})
+                params = {
+                    **(base.get("model_parameters") or {}),
+                    **(agent.get("model_parameters") or {}),
+                }
+            if "seed" in params:
+                msg = (
+                    f"Variant '{variant}' sets model_parameters.seed with trials > 1 - "
+                    "trials may return identical samples, understating run-to-run variance"
+                )
+                warnings.append(msg)
+                self.logger.warning(msg)
 
     async def execute(self, context: RunContext) -> None:
         """
@@ -109,6 +182,12 @@ class ValidatorStep(Step):
             raise ConfigError(
                 "Validation failed: eval_config missing 'variants' - Add at least one variant"
             )
+
+        # 5b. Variant keys and judge ids must be unique (they are record identity)
+        self._check_identity_uniqueness(eval_config, context, errors, warnings)
+
+        # 5c. Seeded variants repeat identical samples across trials
+        self._warn_trials_with_seed(eval_config, agents_config, warnings)
 
         # 6. Validate variants resolve to models or agents (local evals only)
         if eval_config.test_subject_type == "local":
