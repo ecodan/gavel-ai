@@ -4,11 +4,13 @@ Shared by ``oneshot run`` and ``oneshot analyze`` (and reused by later commands)
 every surface prints the same words and numbers (``ux.md``).
 """
 
-from typing import List, Optional
+from pathlib import Path
+from typing import List, Optional, Sequence
 
 from rich.console import Console
 from rich.table import Table
 
+from gavel_ai.core.gates import GateReport
 from gavel_ai.core.run_stats import JudgeStats, PairedComparison, RunStats, low_power_note
 from gavel_ai.reporters.oneshot_reporter import VERDICT_CHIPS, format_p
 
@@ -127,3 +129,64 @@ def print_variant_comparison(console: Console, run_stats: RunStats) -> None:
     table: Optional[Table] = comparison_table(run_stats)
     if table is not None:
         console.print(table)
+
+
+# ------------------------------------------------------------------- gates
+
+_STATUS_STYLE = {"pass": "bold green", "fail": "bold red", "skip": "bold yellow"}
+
+
+def gates_table(report: GateReport) -> Table:
+    """One row per evaluated rule: judge, variant, rule, observed value and result."""
+    table = Table(title="Gates")
+    table.add_column("Judge", no_wrap=True)
+    table.add_column("Variant", style="cyan", no_wrap=True)
+    table.add_column("Rule", no_wrap=True)
+    table.add_column("Observed")
+    table.add_column("Result", no_wrap=True)
+    for g in report.results:
+        observed: str = g.observed or ""
+        if g.reason:
+            observed = f"{observed} ({g.reason})" if observed else g.reason
+        style: str = _STATUS_STYLE[g.status]
+        table.add_row(
+            g.judge_id or "–",
+            g.variant_id or "–",
+            g.rule,
+            observed,
+            f"[{style}]{g.status.upper()}[/{style}]",
+        )
+    return table
+
+
+def gates_footer(report: GateReport) -> str:
+    """The summary line under the Gates table (Rich markup)."""
+    total: int = len(report.results)
+    failed: int = report.count("fail")
+    skipped: int = report.count("skip")
+    if failed:
+        return f"[bold red]✗ {failed} of {total} gates failed.[/bold red]"
+    if skipped == total:
+        return f"[yellow]No gates evaluated[/yellow] [dim]({skipped} skipped)[/dim]"
+    if skipped:
+        return (
+            f"[green]✓ All {total - skipped} evaluated gates passed[/green] [dim]({skipped} skipped)[/dim]"
+        )
+    return f"[green]✓ All {total} gates passed[/green]"
+
+
+def print_gates(console: Console, report: GateReport, artifacts: Sequence[Path] = ()) -> None:
+    """Print the Gates table, underpowered notes, the footer and artifact paths."""
+    if not report.results:
+        return
+    console.print(gates_table(report))
+    for g in report.results:
+        if g.note:
+            console.print(f"[dim]  ↳ {g.judge_id or '–'} / {g.variant_id or '–'}: {g.note}[/dim]", highlight=False)
+    footer: str = gates_footer(report)
+    if report.count("fail") and artifacts:
+        console.print(f"{footer} Artifacts:", highlight=False)
+        for path in artifacts:
+            console.print(f"  {path}", highlight=False, soft_wrap=True)
+    else:
+        console.print(footer, highlight=False)

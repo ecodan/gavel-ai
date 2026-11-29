@@ -14,16 +14,18 @@ Responsibilities:
 
 import logging
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Sequence
 
 from dotenv import load_dotenv
 
 from gavel_ai.core.contexts import LocalFileSystemEvalContext, LocalRunContext
 from gavel_ai.core.steps.base import Step
+from gavel_ai.core.steps.gate_step import GateStep
 from gavel_ai.core.steps.judge_runner import JudgeRunnerStep
 from gavel_ai.core.steps.report_runner import ReportRunnerStep
 from gavel_ai.core.steps.scenario_processor import ScenarioProcessorStep
 from gavel_ai.core.steps.validator import ValidatorStep
+from gavel_ai.models.config import GateRule
 from gavel_ai.telemetry import (
     configure_run_telemetry,
     get_metadata_collector,
@@ -59,9 +61,15 @@ class OneShotWorkflow:
         self.logger = logger
         self.run_ctx: Optional[LocalRunContext] = None
 
-    async def execute(self) -> LocalRunContext:
+    async def execute(
+        self, gates_enabled: bool = True, extra_rules: Sequence[GateRule] = ()
+    ) -> LocalRunContext:
         """
-        Execute OneShot workflow - orchestrates validator → processor → judge → reporter steps.
+        Execute OneShot workflow - orchestrates validator → processor → judge → reporter → gates.
+
+        Args:
+            gates_enabled: Evaluate gates (configured ``gates`` plus ``extra_rules``).
+            extra_rules: Additional rules, e.g. from ``--fail-under``.
 
         Returns:
             RunContext with all step outputs populated
@@ -97,7 +105,7 @@ class OneShotWorkflow:
             self.logger.info(f"Created run: {run_id}")
 
             # Create and execute steps
-            await self._execute_steps(run_ctx)
+            await self._execute_steps(run_ctx, gates_enabled, extra_rules)
 
             # Success logging
             self.logger.info(f"Evaluation '{self.eval_ctx.eval_name}' completed successfully")
@@ -114,7 +122,12 @@ class OneShotWorkflow:
             reset_telemetry()
             reset_metadata_collector()
 
-    async def _execute_steps(self, run_ctx: LocalRunContext) -> None:
+    async def _execute_steps(
+        self,
+        run_ctx: LocalRunContext,
+        gates_enabled: bool = True,
+        extra_rules: Sequence[GateRule] = (),
+    ) -> None:
         """
         Execute workflow steps in order.
 
@@ -124,7 +137,8 @@ class OneShotWorkflow:
         Raises:
             ProcessorError: If step execution fails
         """
-        error_policy = self.eval_ctx.eval_config.read().error_policy
+        eval_config = self.eval_ctx.eval_config.read()
+        error_policy = eval_config.error_policy
 
         # Create steps (pass application logger for class-level logging)
         steps: List[Step] = [
@@ -133,6 +147,8 @@ class OneShotWorkflow:
             JudgeRunnerStep(self.logger),
             ReportRunnerStep(self.logger),
         ]
+        if gates_enabled and (eval_config.gates is not None or extra_rules):
+            steps.append(GateStep(self.logger, extra_rules))
 
         # Execute steps in order
         for step in steps:

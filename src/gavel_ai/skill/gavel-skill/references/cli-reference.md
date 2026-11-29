@@ -20,6 +20,21 @@ Usage: gavel [OPTIONS] COMMAND [ARGS]...
 │ conv       Conversational evaluation workflow commands (v2+)                 │
 │ autotune   Autotune evaluation workflow commands                             │
 │ skill      Manage the gavel Claude Code skill                                │
+│ judges     Inspect registered judge types                                    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+## `gavel init`
+
+```
+Usage: gavel init [OPTIONS]                                                    
+                                                                                
+ Initialize gavel in the current project directory.                             
+                                                                                
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --eval-root        TEXT  Eval root directory (default: ./evals)              │
+│ --force                  Overwrite existing config                           │
+│ --help                   Show this message and exit.                         │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -37,6 +52,7 @@ Usage: gavel oneshot [OPTIONS] COMMAND [ARGS]...
 │ create      Create a new evaluation scaffold.                                │
 │ run         CLI entry point for OneShot evaluation workflow.                 │
 │ judge       Judge evaluation results using pipeline steps.                   │
+│ compare     Compare a run with a baseline run (paired, per scenario).        │
 │ analyze     Compute performance metrics (latency, throughput, error rate,    │
 │             tokens) for a run.                                               │
 │ report      Generate evaluation report.                                      │
@@ -79,13 +95,19 @@ Usage: gavel oneshot run [OPTIONS]
                                                                                 
  CLI entry point for OneShot evaluation workflow.                               
                                                                                 
+ Exits 0 on success, 1 on error and 3 when a gate fails.                        
+                                                                                
 ╭─ Options ────────────────────────────────────────────────────────────────────╮
-│ *  --eval             TEXT  Evaluation name [required]                       │
-│    --scenarios        TEXT  Scenario filter (e.g., 1-10)                     │
-│    --eval-root        TEXT  Root directory containing evaluations (default:  │
-│                             .gavel/evaluations)                              │
-│                             [env var: GAVEL_EVAL_ROOT]                       │
-│    --help                   Show this message and exit.                      │
+│ *  --eval              TEXT  Evaluation name [required]                      │
+│    --scenarios         TEXT  Scenario filter (e.g., 1-10)                    │
+│    --no-gates                Do not evaluate gates (configured or            │
+│                              --fail-under)                                   │
+│    --fail-under        TEXT  Gate: fail (exit 3) when a judge's mean is      │
+│                              below the value, as JUDGE=VALUE. Repeatable.    │
+│    --eval-root         TEXT  Root directory containing evaluations (default: │
+│                              .gavel/evaluations)                             │
+│                              [env var: GAVEL_EVAL_ROOT]                      │
+│    --help                    Show this message and exit.                     │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -98,6 +120,72 @@ Usage: gavel oneshot judge [OPTIONS]
                                                                                 
 ╭─ Options ────────────────────────────────────────────────────────────────────╮
 │ *  --run              TEXT  Run ID to judge [required]                       │
+│    --eval             TEXT  Evaluation name                                  │
+│    --eval-root        TEXT  Root directory containing evaluations (default:  │
+│                             .gavel/evaluations)                              │
+│                             [env var: GAVEL_EVAL_ROOT]                       │
+│    --help                   Show this message and exit.                      │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+## `gavel oneshot compare`
+
+```
+Usage: gavel oneshot compare [OPTIONS]                                         
+                                                                                
+ Compare a run with a baseline run (paired, per scenario).                      
+                                                                                
+ Writes compare_<baseline>.json and .md into the candidate run directory. Exits 
+ 0, 1 on                                                                        
+ error (no baseline, no shared scenarios) and 3 when a gate fails or            
+ --fail-on-regression                                                           
+ sees a regression.                                                             
+                                                                                
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --eval                      TEXT                  Evaluation name            │
+│ --run                       TEXT                  Candidate run id (default: │
+│                                                   latest)                    │
+│ --baseline                  TEXT                  Baseline: a run id, a      │
+│                                                   run-directory path,        │
+│                                                   'milestone' or 'previous'  │
+│                                                   [default: milestone]       │
+│ --top                       INTEGER RANGE [x>=1]  Scenarios listed under top │
+│                                                   regressions                │
+│                                                   [default: 5]               │
+│ --json                                            Print the comparison as    │
+│                                                   JSON on stdout             │
+│ --fail-on-regression                              Exit 3 when any comparison │
+│                                                   regressed                  │
+│ --no-gates                                        Do not evaluate gates      │
+│                                                   (configured or             │
+│                                                   --fail-under)              │
+│ --fail-under                TEXT                  Gate: fail (exit 3) when a │
+│                                                   judge's mean is below the  │
+│                                                   value, as JUDGE=VALUE.     │
+│                                                   Repeatable.                │
+│ --eval-root                 TEXT                  Root directory containing  │
+│                                                   evaluations (default:      │
+│                                                   .gavel/evaluations)        │
+│                                                   [env var: GAVEL_EVAL_ROOT] │
+│ --help                                            Show this message and      │
+│                                                   exit.                      │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+## `gavel oneshot analyze`
+
+```
+Usage: gavel oneshot analyze [OPTIONS]                                         
+                                                                                
+ Compute performance metrics (latency, throughput, error rate, tokens) for a    
+ run.                                                                           
+                                                                                
+ Transport-agnostic — works for prompt-based, script, and http external SUT     
+ runs alike,                                                                    
+ since all populate the same OutputRecord fields in results_raw.jsonl.          
+                                                                                
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ *  --run              TEXT  Run ID to analyze [required]                     │
 │    --eval             TEXT  Evaluation name                                  │
 │    --eval-root        TEXT  Root directory containing evaluations (default:  │
 │                             .gavel/evaluations)                              │
@@ -259,6 +347,48 @@ Usage: gavel autotune run [OPTIONS]
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
+## `gavel judges`
+
+```
+Usage: gavel judges [OPTIONS] COMMAND [ARGS]...                                
+                                                                                
+ Inspect registered judge types                                                 
+                                                                                
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help          Show this message and exit.                                  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────╮
+│ list   List every judge type with its kind, source and status.               │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+## `gavel judges list`
+
+```
+Usage: gavel judges list [OPTIONS]                                             
+                                                                                
+ List every judge type with its kind, source and status.                        
+                                                                                
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --json          Print a JSON array instead of tables                         │
+│ --help          Show this message and exit.                                  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+## Exit codes (`oneshot run`, `oneshot compare`)
+
+| Code | Meaning |
+|------|---------|
+| 0 | Success (all evaluated gates passed or none configured) |
+| 1 | Error: invalid config (including invalid `gates`), provider failure, no baseline / no shared scenarios for `compare` |
+| 2 | Usage error (e.g. malformed `--fail-under`, which must be `JUDGE=VALUE`) |
+| 3 | A gate failed, or `compare --fail-on-regression` found a regression |
+
+A failed gate is a quality outcome: the run still writes `report.html`, `run_stats.json`, `gates.json` and, for
+regression rules, `compare_<baseline>.json` / `.md`. `--no-gates` skips gate evaluation (no `gates.json`).
+`--baseline` accepts a run id, a run-directory path (for CI, where `.gavel/` has no runs), `milestone` or `previous`.
+See `docs/guides/gating-in-ci.md`.
+
 ## External test subject execution (`test_subject_type: "external"`)
 
 The `external`/`http`|`script` execution path (introduced by the external-runner
@@ -278,34 +408,6 @@ The difference is entirely in `eval_config.json` — setting `test_subject_type:
 "external"`, `protocol: "http"|"script"`, and the protocol-specific `config`
 block. See `references/config-schema.md` for the full field reference.
 
-**Scaffolding**: `gavel oneshot create --eval <name> --type external` scaffolds
-*both* transports side by side rather than picking one for you:
-- `scripts/sut_script_scaffold.py` (subclasses `ScriptSystemUnderTest`) — active,
-  `test_subjects[0]`, `system_id: "sut-script"`.
-- `scripts/sut_http_scaffold.py` (subclasses `RemoteSystemUnderTest`) — inert
-  placeholder, `system_id: "sut-http"`, `judges: []`.
-
-`create → run` works immediately with no manual editing. To switch which variant
-is active, reorder `test_subjects` in `eval_config.json` **and** move the
-`judges` list to the new `test_subjects[0]` entry — `JudgeRunnerStep` pools
-`judges` across every `test_subjects` entry (not just index 0), so leaving a
-non-empty `judges` list on the inactive alternate causes it to double-judge
-every run.
-
-**Performance metrics**: `gavel oneshot analyze --run <run-id> [--eval <name>]`
-computes success/warning/error counts, error rate, latency avg/p50/p95,
-throughput, and token totals from `results_raw.jsonl`. Works identically for
-local, script, and http runs (reads `OutputRecord` fields directly, not
-workflow-specific data). Soft `PROCESS_SUCCESS_WITH_ISSUE` outcomes
-(via `metadata["external_outcome"]`) are counted as Warnings, separately from
-hard failures, and do not inflate `error_rate`. Classification ignores
-`external_tier`, which reflects the abort-on-* halt flags rather than severity. Throughput is derived from each
-record's reconstructed execution window (`timestamp - timing_ms` to
-`timestamp`), not the raw spread of completion timestamps — concurrent
-scenarios finish and get spooled to `results_raw.jsonl` within milliseconds of
-each other regardless of actual duration, so timestamp spread alone
-understates elapsed time by orders of magnitude.
-
 **CLI output for external runs**
 
 External runs produce the same CLI output as local runs, with additional
@@ -319,8 +421,6 @@ a raw stack trace).
 
 **`gavel oneshot create --type`**
 
-The `--type` flag documents and validates `local`, `in-situ`, and `external`
-(unknown values now raise a clean `ValidationError` instead of passing through
-unvalidated). `in-situ` is a deprecated alias for `external` — configs using
-`test_subject_type: "in-situ"` are accepted but emit a deprecation warning;
-update to `"external"`.
+The `--type` flag currently documents `local` and `in-situ`. `in-situ` is a
+deprecated alias for `external` — configs using `test_subject_type: "in-situ"`
+are accepted but emit a deprecation warning; update to `"external"`.

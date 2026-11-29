@@ -35,6 +35,9 @@ Run artifacts are stored under `.gavel/evaluations/{eval_name}/runs/{run_id}/`.
         ├── results_deterministic.json  # Population metrics (classifier / regression) per variant
         ├── judge_specs.json            # The judges that produced the scores
         ├── run_stats.json              # Per-variant error counts, score CIs and within-run comparisons
+        ├── gates.json                  # Gate results (only when gates were evaluated)
+        ├── compare_{baseline}.json     # Comparison against a baseline run (regression gates, `oneshot compare`)
+        ├── compare_{baseline}.md       # The same comparison as markdown
         ├── manifest.json               # Run summary, milestone flags
         ├── telemetry.jsonl             # TelemetrySpan records
         ├── run_metadata.json           # Run summary
@@ -180,6 +183,45 @@ The file holds no timestamps or durations, so recomputing a run is byte-identica
 `JudgeStats`: `variant_id`, `judge_id`, `kind`, `higher_is_better`, `n_scenarios`, `n_records` (scored trials), `n_errors` (errored records; skipped samples for population metrics), `mean` (mean of per-scenario means; for a population metric, the metric on all samples, equal to `population_score`), `std` (across scenarios), `ci_low`/`ci_high`, `threshold`, `pass_rate` with `pass_ci_low`/`pass_ci_high` (share of trials with `score >= threshold`; `null` without a threshold), `flake_rate` (share of multi-trial scenarios whose trials disagree on pass/fail), `within_scenario_std` (pooled, `ddof=1`), `se` (bootstrap standard error of the mean), `mde` (`2.8 x se`), `population` (`true` for classifier/regression metrics). Errored records never enter a mean; a cell with none has `n_scenarios: 0` and null statistics. Intervals are `null` below 2 scenarios.
 
 `PairedComparison`: `judge_id`, `kind`, `higher_is_better`, `baseline_variant`, `candidate_variant`, `baseline_run`/`candidate_run` (cross-run compare only), `n_paired`, `baseline_mean`, `candidate_mean` (both over the paired scenarios), `delta` (`candidate - baseline`), `delta_ci_low`/`delta_ci_high`, `p_value` (two-sided permutation, unadjusted), `p_adjusted` (Holm across the judges of one variant pair), `se`, `mde` (of the delta), `n_excluded_errors` (scenarios scored on one side only), `verdict` (`improved` | `regressed` | `no_significant_change` | `insufficient_data`), `top_regressions[]` and `top_improvements[]` (up to 5 `{scenario_id, baseline, candidate, delta}`, direction-aware). The verdict applies `higher_is_better`: a lower MAE is `improved`. Fewer than 2 paired scenarios is `insufficient_data`.
+
+---
+
+## compare_{baseline}.json / compare_{baseline}.md
+
+Written into the **candidate** run directory by `gavel oneshot compare` and by the run's `GateStep` when a `max_regression` rule needs a baseline. `{baseline}` is the baseline's run id (its manifest `run_id`, else its directory name), so comparing against several baselines leaves several files. The markdown file holds the same comparison as a GitHub-flavoured table, warnings, a collapsed `Top regressions` block per cell and, when gates were evaluated by `compare`, a Gates table.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `schema_version` | `1` | |
+| `eval_name`, `candidate_run`, `baseline_run` | `string` | |
+| `baseline_spec` | `string` | What was asked for: `milestone`, `previous`, a run id or a path |
+| `shared_scenarios`, `only_in_baseline`, `only_in_candidate` | `integer` | Scenario overlap; only shared scenarios are compared |
+| `trials_baseline`, `trials_candidate` | `integer` | Trials per scenario on each side |
+| `ci_level` | `number` | Confidence level of the delta intervals |
+| `warnings[]` | `string` | Scenario sets differ, judge config changed (`config_hash` mismatch), trial counts differ, different `gavel_version`, scenarios errored in one run only, legacy variant mapping |
+| `comparisons[]` | `PairedComparison` | One per (variant, judge) present on both sides; same shape as in `run_stats.json`, with `baseline_run`/`candidate_run` set. `p_adjusted` is Holm-adjusted across the judges of one variant |
+| `unmatched_variants`, `unmatched_judges` | `{baseline: [], candidate: []}` | Names present on one side only |
+| `variant_mapping` | `object` | Legacy baseline variant id -> candidate variant key, when a pre-variant-key baseline (variant ids were model versions) was matched by `model_version`. Ambiguous matches are left unmatched with a "re-run the baseline" warning |
+| `gates` | `GateReport` or `null` | Set when `compare` evaluated gates (configured plus `--fail-under`); `compare` never writes `gates.json` |
+
+Population metrics (classifier / regression) are compared with a paired cluster bootstrap and a scenario-swap permutation test on the shared scenarios.
+
+---
+
+## gates.json
+
+Written by `oneshot run` after the report, only when gates are configured (`gates` in `eval_config.json`) or `--fail-under` was given, and not with `--no-gates`. It records what the run decided against its configured baseline. It is written even when every gate fails; a failing gate is a quality outcome, so the run still has its report and statistics, and `oneshot run` exits with code 3.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `schema_version` | `1` | |
+| `run_id` | `string` | |
+| `baseline_run` | `string` or `null` | The resolved baseline; `null` when none was found |
+| `results[]` | `GateResult` | One per rule per variant (a `*` rule expands to one row per judge per variant), plus one `max_error_rate` row per variant |
+
+`GateResult`: `judge_id` (`null` for `max_error_rate`), `variant_id`, `rule` (`min_mean 0.80`, `max_regression 0.02`, ...), `status` (`pass` | `fail` | `skip`), `observed` (display string, e.g. `0.76 [0.72, 0.80]` or `Δ -0.05 [-0.08, -0.02], p 0.003 (unadjusted)`), `reason` (why a rule failed closed or was skipped, e.g. `no statistics available: see run.log`, `no baseline`), `note` (e.g. `underpowered: at 40 scenarios this run could only detect changes larger than ~0.03; a smaller regression would pass.`).
+
+A report passes when no row has status `fail`; skipped rows (regression rules with no baseline and `on_missing_baseline: "skip"`) do not fail it. Rules fail closed: missing statistics, a missing confidence interval or a comparison that could not be computed produce `fail`. `max_regression` reads the unadjusted `p_value` of the paired comparison.
 
 ---
 

@@ -32,6 +32,7 @@ class StepPhase(Enum):
     SCENARIO_PROCESSING = "scenario_processing"
     JUDGING = "judging"
     REPORTING = "reporting"
+    GATING = "gating"
     AUTOTUNE_ITERATION = "autotune_iteration"
     TUNING = "tuning"
 

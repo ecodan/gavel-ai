@@ -7,6 +7,9 @@ Open-source, provider-agnostic AI evaluation framework for testing LLM applicati
 - **Provider Agnostic:** Works with Claude, GPT, Gemini, Ollama via Pydantic-AI
 - **Multiple Workflows:** OneShot, Conversational, Autotune (automated iterative prompt optimization)
 - **Built-in Judges:** 11 DeepEval judge types (GEval, toxicity, conversational, faithfulness, and more) + deterministic GT-comparison metrics
+- **Scorers & Plugins:** Model-free scorers (`exact_match`, `contains`, `regex`, `json_schema`, `text_similarity`, ...) and your own judges via `type: "python"` or an entry point
+- **Trustworthy Scores:** Confidence intervals, multi-trial runs, paired variant comparison, and full classifier/regression metrics (precision, recall, ROC AUC, confusion matrix, RMSE, ...)
+- **Compare & Gate in CI:** `gavel oneshot compare` against a milestone or a committed baseline run; `gates` fail the run with exit code 3 on a significant regression ([guide](docs/guides/gating-in-ci.md))
 - **Local First:** All data stays on your machine
 - **OpenTelemetry:** Native observability instrumentation
 - **Git-Friendly:** Human-readable JSON/JSONL artifacts
@@ -84,6 +87,7 @@ gavel-ai/
 
 - **[SETUP.md](SETUP.md)** - Complete API key configuration and setup
 - **[docs/quickstart/](docs/quickstart/)** - Step-by-step tutorials
+- **[docs/guides/gating-in-ci.md](docs/guides/gating-in-ci.md)** - Gating evaluations in CI
 - **[docs/cli-reference/](docs/cli-reference/)** - CLI command reference
 - **[docs/examples/](docs/examples/)** - Example evaluations
 
