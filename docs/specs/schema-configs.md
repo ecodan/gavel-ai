@@ -255,6 +255,18 @@ Judges are configured inline within `test_subjects[].judges[]` in `eval_config.j
 | `classifier` | `ClassifierMetric` | Deterministic; requires `prediction_field`, `actual_field` |
 | `regression` | `RegressionMetric` | Deterministic; requires `prediction_field`, `actual_field` |
 
+### Reserved config keys
+
+Before a judge runs, gavel injects these keys into `config` of every in-process judge (all types except external `protocol` judges). They are reserved: do not set them yourself, and they are excluded from the judge's `config_hash`.
+
+| Key | Source | Purpose |
+|-----|--------|---------|
+| `_gavel_eval_dir` | the eval directory (absolute path) | Lets judges resolve and confine files they reference (schemas, plugins) |
+| `field_mapping` | `scenarios.field_mapping`, when set | Where the judge finds input / expected / actual values |
+| `model`, `model_family`, `api_key`, `base_url` | resolved from `agents.json` when the judge names a model | Existing model-resolution keys |
+
+Judge preparation works on copies of the configuration; the objects loaded from `eval_config.json` are never modified. Judge classes may define an optional `preflight(scenarios)` method; `ValidatorStep` and the judge runner call it before any model call, and a `ConfigError` from it fails the run with the offending scenario ids (for example, `deepeval.geval` requires an expected output on every scenario).
+
 ### Markdown Judge Config Format
 
 When `markdown_path` is set, the file is parsed for these sections (h2 headings):

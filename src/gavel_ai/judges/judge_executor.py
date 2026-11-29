@@ -7,7 +7,7 @@ Per Epic 4 Story 4.5: Sequential judge execution with error handling.
 
 import logging
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import List, Optional, Sequence, Tuple, Union
 
 from tqdm import tqdm
 
@@ -74,6 +74,7 @@ class JudgeExecutor:
         variant_id: str,
         subject_id: str = "put",
         metadata: Optional[dict] = None,
+        trial: int = 0,
     ) -> EvaluationResult:
         """
         Execute all judges sequentially on a single output.
@@ -87,6 +88,7 @@ class JudgeExecutor:
             variant_id: Model/agent variant identifier
             subject_id: Subject identifier (PUT or SUT)
             metadata: Optional additional metadata
+            trial: Zero-based trial index of the record being judged
 
         Returns:
             EvaluationResult with all judge evaluations
@@ -133,6 +135,7 @@ class JudgeExecutor:
         result = EvaluationResult(
             scenario_id=scenario.id,
             variant_id=variant_id,
+            trial=trial,
             subject_id=subject_id,
             scenario_input=scenario.input,
             expected_behavior=scenario.expected_behavior,
@@ -146,7 +149,7 @@ class JudgeExecutor:
 
     async def execute_batch(
         self,
-        evaluations: List[tuple[Scenario, str, str]],
+        evaluations: Sequence[Union[Tuple[Scenario, str, str], Tuple[Scenario, str, str, int]]],
         subject_id: str = "put",
         metadata: Optional[dict] = None,
         test_subject: Optional[str] = None,
@@ -158,7 +161,8 @@ class JudgeExecutor:
         judge starts. This ensures consistent sequential execution.
 
         Args:
-            evaluations: List of (scenario, subject_output, variant_id) tuples
+            evaluations: Items of ``(scenario, subject_output, variant_id)`` or
+                ``(scenario, subject_output, variant_id, trial)``; a 3-tuple means trial 0
             subject_id: Subject identifier (PUT or SUT)
             metadata: Optional additional metadata
             test_subject: Optional test subject for TQDM display
@@ -173,13 +177,16 @@ class JudgeExecutor:
         test_subject_display = test_subject or "unknown"
 
         with tqdm(total=len(evaluations), desc="Running judges", unit="scenario") as pbar:
-            for scenario, subject_output, variant_id in evaluations:
+            for item in evaluations:
+                scenario, subject_output, variant_id = item[0], item[1], item[2]
+                trial: int = item[3] if len(item) > 3 else 0  # type: ignore[misc]
                 result = await self.execute(
                     scenario=scenario,
                     subject_output=subject_output,
                     variant_id=variant_id,
                     subject_id=subject_id,
                     metadata=metadata,
+                    trial=trial,
                 )
                 results.append(result)
 
