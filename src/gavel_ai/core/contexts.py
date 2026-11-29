@@ -108,6 +108,10 @@ class RunContext(ABC):
     last_step_error: Optional[Exception] = None
     # Set by JudgeRunnerStep when external-protocol judges are configured
     external_judged_records: List[JudgedRecord]
+    # variant -> metric -> DeterministicRunResult; set by JudgeRunnerStep
+    deterministic_metrics: Dict[str, Dict[str, Any]]
+    # JudgeSpec list describing the judges that scored this run; set by JudgeRunnerStep
+    judge_specs: List[Any]
 
     @property
     @abstractmethod
@@ -466,6 +470,8 @@ class LocalRunContext(RunContext):
         self.processor_results: Optional[List[OutputRecord]] = None
         self.evaluation_results: Optional[List[Dict[str, Any]]] = None
         self.external_judged_records: List[JudgedRecord] = []
+        self.deterministic_metrics: Dict[str, Dict[str, Any]] = {}
+        self.judge_specs: List[Any] = []
         self.test_subject: Optional[str] = None
         self.model_variant: Optional[str] = None
 
@@ -788,7 +794,8 @@ class IterationRunContext:
     evaluation_results: Optional[List[Dict[str, Any]]] = None
     evaluation_results_data: List[JudgedRecord] = field(default_factory=list)
     external_judged_records: List[JudgedRecord] = field(default_factory=list)
-    deterministic_metrics: Dict[str, Any] = field(default_factory=dict)
+    deterministic_metrics: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    judge_specs: List[Any] = field(default_factory=list)
     test_subject: Optional[str] = None
     model_variant: Optional[str] = None
 
