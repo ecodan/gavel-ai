@@ -3,7 +3,7 @@
 import json
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
 import jsonschema
 from jsonschema import exceptions as js_exceptions
@@ -66,7 +66,7 @@ class JsonSchemaScorer(Scorer):
             raise ConfigError(f"json_schema: invalid schema: {exc.message}") from exc
         self.validator: Any = cls(schema, registry=Registry(retrieve=_no_remote_retrieval))
 
-    def _load_schema(self) -> Dict[str, Any]:
+    def _load_schema(self) -> Any:
         inline: Any = self.options.get("schema")
         rel: Any = self.options.get("schema_path")
         if (inline is None) == (rel is None):
@@ -74,7 +74,7 @@ class JsonSchemaScorer(Scorer):
         if inline is not None:
             if not isinstance(inline, (dict, bool)):
                 raise ConfigError("json_schema: 'schema' must be an object")
-            return inline  # type: ignore[no-any-return]
+            return inline
         eval_dir_raw: Any = self.options.get("_gavel_eval_dir")
         if not eval_dir_raw:
             raise ConfigError("json_schema: 'schema_path' needs the eval directory (_gavel_eval_dir)")
@@ -86,7 +86,7 @@ class JsonSchemaScorer(Scorer):
             loaded: Any = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise ConfigError(f"json_schema: cannot load schema '{rel}': {exc}") from exc
-        return loaded  # type: ignore[no-any-return]
+        return loaded
 
     def score_value(self, output: str, expected: Optional[Any], scenario: Scenario) -> JudgeResult:
         text: Optional[str] = extract_json_block(output) if self.extract else output
