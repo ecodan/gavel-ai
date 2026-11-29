@@ -12,7 +12,7 @@ import json
 import logging
 import os
 import tenacity
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, ClassVar, Dict, List, Optional
 
 from deepeval.metrics import (
     AnswerRelevancyMetric,
@@ -33,7 +33,9 @@ from deepeval.test_case import LLMTestCase, LLMTestCaseParams
 from jinja2 import Template
 
 from gavel_ai.core.exceptions import JudgeError
+from gavel_ai.judges._preflight import validate_geval_expected_output
 from gavel_ai.judges.base import Judge
+from gavel_ai.models.config import ScenarioFieldMapping
 from gavel_ai.models.runtime import JudgeConfig, JudgeResult, Scenario
 from gavel_ai.telemetry import get_current_run_id
 
@@ -69,6 +71,8 @@ class DeepEvalJudge(Judge):
 
     All DeepEval scores are normalized to gavel's 0.0-1.0 scale for consistency.
     """
+
+    default_threshold: ClassVar[Optional[float]] = 0.5
 
     # Map judge types to DeepEval metric classes
     JUDGE_TYPE_MAP = {
@@ -190,6 +194,22 @@ class DeepEvalJudge(Judge):
 
         # Create the DeepEval metric instance
         self.metric = self._create_metric()
+
+    def preflight(self, scenarios: List[Scenario]) -> None:
+        """Fail before any model call when GEval cannot resolve ``expected_output``.
+
+        Only ``deepeval.geval`` needs an expected value; other DeepEval types pass.
+
+        Raises:
+            ConfigError: If any scenario has no resolvable expected output.
+        """
+        if self.config.type != "deepeval.geval":
+            return
+        raw_mapping: Any = (self.config.config or {}).get("field_mapping")
+        mapping: Optional[ScenarioFieldMapping] = (
+            ScenarioFieldMapping(**raw_mapping) if isinstance(raw_mapping, dict) else None
+        )
+        validate_geval_expected_output(self.config.name, scenarios, mapping)
 
     def _create_metric(self) -> Any:
         """

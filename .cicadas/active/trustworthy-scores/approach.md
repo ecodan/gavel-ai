@@ -69,23 +69,23 @@ library (plus existing `gavel oneshot run`/`judge`/`report` CLI behavior)
 - teardown: _(n/a)_
 
 #### Acceptance Criteria
-- [ ] With `model_parameters: {"temperature": 0.0, "max_tokens": 64}`, `ProviderFactory().create_agent(model_def)` returns an agent whose `model_settings` equals `{"temperature": 0.0, "max_tokens": 64}` (unit test).
-- [ ] An agent variant with `model_parameters: {"temperature": 0.2}` over a model with `{"temperature": 0.9, "max_tokens": 64}` reaches the processor as `{"temperature": 0.2, "max_tokens": 64}`.
-- [ ] An unsupported key (`model_parameters: {"foo": 1}`) produces exactly one WARNING log containing `"'foo'"`, and the key is not in `model_settings`.
-- [ ] `execution.trials: 3` with 4 scenarios × 2 variants produces 24 lines in `results_raw.jsonl` with `trial` ∈ {0, 1, 2}, and 24 entries in `results_judged.jsonl`, each with a `trial` field. An eval config with no `execution` block runs with one trial.
-- [ ] Two agent variants `a` and `b` that reference the same `_models` entry produce records with `variant_id` `"a"` and `"b"` (not the shared `model_version`), and each has `model_version` set.
-- [ ] `variants: ["a", "a"]`, and two judges with the same id, each fail validation with `ConfigError` before any model call.
-- [ ] An eval with an external judge (`protocol: "script"`, `tests/fixtures/scripts/judge_success.py`) has that judge's score in every `results_judged.jsonl` entry's `judges[]`, and its judge id appears in `report.html`.
-- [ ] Running `gavel oneshot judge --run <id>` twice leaves `results_judged.jsonl` with exactly one entry per raw record. A run marked with `gavel oneshot milestone` still has `is_milestone: true` in `manifest.json` after a re-judge.
-- [ ] `judge_specs.json` exists after `run` and after `judge`, and lists every judge with `kind`, `threshold`, `higher_is_better` and `config_hash`. Editing a judge's `config_ref` TOML and re-judging changes that judge's `config_hash`; changing only `api_key` does not.
-- [ ] With 2 variants and a `classifier` judge, where variant A always predicts correctly and variant B never does, `results_deterministic.json` contains two results with `population_score` 1.0 and 0.0 and `variant_id` set.
-- [ ] A `classifier` judge with predictions `["Yes", "no "]` against actuals `["yes", "No"]` reports accuracy 1.0, and the persisted samples carry the normalized labels.
-- [ ] `ClassifierMetric.compute()` and `RegressionMetric.compute()` obtain their score from `compute_population_metric()`; calling that function directly with the persisted samples returns the same `population_score`.
-- [ ] `manifest.json` contains `trials`, `gavel_version` equal to `importlib.metadata.version("gavel-ai")`, and `scenario_count` equal to the number of distinct scenario ids.
-- [ ] `load_score_table(run_dir)` on a fixture run produced **before** this initiative (no `trial` field, no `results_deterministic.json`, no `judge_specs.json`) returns rows with `trial == 0` and an empty `population` list, without raising. On a fixture whose `results_judged.jsonl` has duplicated entries it returns one row per (scenario, variant, judge) and logs a WARNING.
-- [ ] `ValidatorStep` fails with `ConfigError` before any model call when a non-external judge's constructor raises, when its type is not registered, or when its `preflight(scenarios)` raises. After validation, the `JudgeConfig` objects returned by `eval_config.read()` are unchanged.
-- [ ] `gavel oneshot report --run <id>` on a run with a `classifier` judge and an errored record writes a `report.html` that contains the deterministic table and the `skipped` note, as the report written by `run` does.
-- [ ] The existing suite passes: `uv run pytest` exits 0, including `tests/integration/test_autotune_workflow.py` and the conversational tests.
+- [x] With `model_parameters: {"temperature": 0.0, "max_tokens": 64}`, `ProviderFactory().create_agent(model_def)` returns an agent whose `model_settings` equals `{"temperature": 0.0, "max_tokens": 64}` (unit test).
+- [x] An agent variant with `model_parameters: {"temperature": 0.2}` over a model with `{"temperature": 0.9, "max_tokens": 64}` reaches the processor as `{"temperature": 0.2, "max_tokens": 64}`.
+- [x] An unsupported key (`model_parameters: {"foo": 1}`) produces exactly one WARNING log containing `"'foo'"`, and the key is not in `model_settings`.
+- [x] `execution.trials: 3` with 4 scenarios × 2 variants produces 24 lines in `results_raw.jsonl` with `trial` ∈ {0, 1, 2}, and 24 entries in `results_judged.jsonl`, each with a `trial` field. An eval config with no `execution` block runs with one trial.
+- [x] Two agent variants `a` and `b` that reference the same `_models` entry produce records with `variant_id` `"a"` and `"b"` (not the shared `model_version`), and each has `model_version` set.
+- [x] `variants: ["a", "a"]`, and two judges with the same id, each fail validation with `ConfigError` before any model call.
+- [x] An eval with an external judge (`protocol: "script"`, `tests/fixtures/scripts/judge_success.py`) has that judge's score in every `results_judged.jsonl` entry's `judges[]`, and its judge id appears in `report.html`.
+- [x] Running `gavel oneshot judge --run <id>` twice leaves `results_judged.jsonl` with exactly one entry per raw record. A run marked with `gavel oneshot milestone` still has `is_milestone: true` in `manifest.json` after a re-judge.
+- [x] `judge_specs.json` exists after `run` and after `judge`, and lists every judge with `kind`, `threshold`, `higher_is_better` and `config_hash`. Editing a judge's `config_ref` TOML and re-judging changes that judge's `config_hash`; changing only `api_key` does not.
+- [x] With 2 variants and a `classifier` judge, where variant A always predicts correctly and variant B never does, `results_deterministic.json` contains two results with `population_score` 1.0 and 0.0 and `variant_id` set.
+- [x] A `classifier` judge with predictions `["Yes", "no "]` against actuals `["yes", "No"]` reports accuracy 1.0, and the persisted samples carry the normalized labels.
+- [x] `ClassifierMetric.compute()` and `RegressionMetric.compute()` obtain their score from `compute_population_metric()`; calling that function directly with the persisted samples returns the same `population_score`.
+- [x] `manifest.json` contains `trials`, `gavel_version` equal to `importlib.metadata.version("gavel-ai")`, and `scenario_count` equal to the number of distinct scenario ids.
+- [x] `load_score_table(run_dir)` on a fixture run produced **before** this initiative (no `trial` field, no `results_deterministic.json`, no `judge_specs.json`) returns rows with `trial == 0` and an empty `population` list, without raising. On a fixture whose `results_judged.jsonl` has duplicated entries it returns one row per (scenario, variant, judge) and logs a WARNING.
+- [x] `ValidatorStep` fails with `ConfigError` before any model call when a non-external judge's constructor raises, when its type is not registered, or when its `preflight(scenarios)` raises. After validation, the `JudgeConfig` objects returned by `eval_config.read()` are unchanged.
+- [x] `gavel oneshot report --run <id>` on a run with a `classifier` judge and an errored record writes a `report.html` that contains the deterministic table and the `skipped` note, as the report written by `run` does.
+- [x] The existing suite passes: `uv run pytest` exits 0, including `tests/integration/test_autotune_workflow.py` and the conversational tests.
 
 #### Implementation Steps
 1. Spike on per-provider handling of unsupported `ModelSettings` keys; implement `to_model_settings`; pass `model_settings` in `create_agent`; merge agent-level `model_parameters` in `scenario_processor`.

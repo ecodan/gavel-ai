@@ -240,10 +240,13 @@ class AutotuneIterationStep(CompositeStep):
             storage, f"iterations/iteration_{iteration}/output_judged.jsonl", schema=None
         )
         evaluation_results = iteration_ctx.evaluation_results or []
-        eval_by_key = {(e["scenario_id"], e["variant_id"]): e for e in evaluation_results}
+        eval_by_key = {
+            (e["scenario_id"], e["variant_id"], int(e.get("trial", 0) or 0)): e
+            for e in evaluation_results
+        }
 
         for record in iteration_ctx.processor_results:
-            eval_entry = eval_by_key.get((record.scenario_id, record.variant_id), {})
+            eval_entry = eval_by_key.get((record.scenario_id, record.variant_id, record.trial), {})
             entry = {
                 **record.model_dump(exclude={"metadata"}),
                 "judges": eval_entry.get("judges", []),

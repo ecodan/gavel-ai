@@ -68,6 +68,16 @@ with `judges: []`.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `max_concurrent` | `integer` | `5` | Maximum concurrent scenario executions |
+| `trials` | `integer` | `1` | Independent executions of every (scenario, variant) pair, 1-100. Each record carries a `trial` index (0-based). With no `execution` block a run uses one trial. |
+
+When `trials > 1` and a variant's merged `model_parameters` contain `seed`, validation logs a WARNING: trials may return identical samples.
+
+#### Validation rules (`ValidatorStep`)
+
+These fail the run with a `ConfigError` before any model call:
+
+- `variants` must not list the same entry twice (variant keys identify records).
+- Judge ids must be unique across every `test_subjects[].judges[]` entry. A judge's id is its `name`; for an external judge (`protocol` set) it is `system_id` or, if absent, `name`.
 
 ### AsyncConfig
 
@@ -315,6 +325,18 @@ fail at run start with the reason, and other types are unaffected. `Deterministi
 
 **Trust boundary:** plugin and `python` judge code runs in-process with full privileges, the same boundary as
 `protocol: "script"` SUTs. Only run evals and install packages you trust.
+
+### Reserved config keys
+
+Before a judge runs, gavel injects these keys into `config` of every in-process judge (all types except external `protocol` judges). They are reserved: do not set them yourself, and they are excluded from the judge's `config_hash`.
+
+| Key | Source | Purpose |
+|-----|--------|---------|
+| `_gavel_eval_dir` | the eval directory (absolute path) | Lets judges resolve and confine files they reference (schemas, plugins) |
+| `field_mapping` | `scenarios.field_mapping`, when set | Where the judge finds input / expected / actual values |
+| `model`, `model_family`, `api_key`, `base_url` | resolved from `agents.json` when the judge names a model | Existing model-resolution keys |
+
+Judge preparation works on copies of the configuration; the objects loaded from `eval_config.json` are never modified. Judge classes may define an optional `preflight(scenarios)` method; `ValidatorStep` and the judge runner call it before any model call, and a `ConfigError` from it fails the run with the offending scenario ids (for example, `deepeval.geval` requires an expected output on every scenario).
 
 ### Markdown Judge Config Format
 

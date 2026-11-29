@@ -157,17 +157,17 @@ class TestValidatorExpanded:
             await step.execute(ctx)
 
     @pytest.mark.asyncio
-    async def test_unregistered_judge_warns(self, tmp_path, caplog):
-        """Unknown judge type emits a warning but does not raise."""
+    async def test_unregistered_judge_raises(self, tmp_path):
+        """Unknown judge type is a ConfigError naming the judge's config path."""
+        from gavel_ai.core.exceptions import ConfigError
         from gavel_ai.core.steps.validator import ValidatorStep
 
         judges = [{"name": "j1", "type": "unregistered.type", "config": {}}]
         eval_root = write_eval_files(tmp_path, judges=judges)
         ctx = make_real_context(eval_root)
         step = ValidatorStep(logger)
-        with caplog.at_level(logging.WARNING):
+        with pytest.raises(ConfigError, match=r"test_subjects\[0\]\.judges\[0\].*unregistered\.type"):
             await step.execute(ctx)
-        assert any("unregistered.type" in m for m in caplog.messages)
 
     @pytest.mark.asyncio
     async def test_empty_scenarios_raises(self, tmp_path):

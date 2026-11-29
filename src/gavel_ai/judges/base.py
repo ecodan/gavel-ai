@@ -6,6 +6,7 @@ Per Architecture Decision 5: DeepEval-native judges with sequential execution.
 """
 
 from abc import ABC, abstractmethod
+from typing import ClassVar, Optional
 
 from gavel_ai.models.runtime import JudgeConfig, JudgeResult, Scenario
 from gavel_ai.telemetry import get_tracer
@@ -20,7 +21,23 @@ class Judge(ABC):
 
     Judges evaluate processor outputs against scenarios and expected behavior,
     producing scored results that enable variant comparison.
+
+    Class attributes (read by other components with ``getattr(cls, name, default)``):
+
+    - ``kind``: ``"llm"`` here; subclasses declare ``"scorer"``, ``"plugin"``,
+      ``"deterministic"``. Judges with ``protocol`` set are ``"external"`` regardless.
+    - ``needs_model``: whether the judge calls an LLM.
+    - ``default_threshold``: pass/fail threshold used when the config sets none
+      (``None`` means pass rate is undefined).
+
+    A subclass may also define ``preflight(self, scenarios) -> None`` raising
+    ``ConfigError`` when scenario data cannot satisfy the judge; it runs before any
+    model call.
     """
+
+    kind: ClassVar[str] = "llm"
+    needs_model: ClassVar[bool] = True
+    default_threshold: ClassVar[Optional[float]] = None
 
     def __init__(self, config: JudgeConfig):
         """

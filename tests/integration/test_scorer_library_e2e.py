@@ -57,25 +57,24 @@ def test_scorers_and_python_plugin_end_to_end(
         "    return {'score': 0.75, 'reasoning': 'rules for ' + scenario.id}\n"
     )
     scenarios = [
-        {"id": "s1", "input": "one", "expected_output": OUTPUT},
-        {"id": "s2", "input": "two", "expected_output": "something else"},
+        {"id": "s1", "input": "one", "expected": OUTPUT},
+        {"id": "s2", "input": "two", "expected": "something else"},
     ]
     (eval_dir / "data" / "scenarios.json").write_text(json.dumps(scenarios))
 
     config_path = eval_dir / "config" / "eval_config.json"
     config = json.loads(config_path.read_text())
-    injected: Dict[str, Any] = {"_gavel_eval_dir": str(eval_dir)}
     config["test_subjects"][0]["judges"] = [
-        {"name": "em", "type": "exact_match", "config": {**injected}},
+        {"name": "em", "type": "exact_match", "config": {}},
         {
             "name": "schema",
             "type": "json_schema",
-            "config": {"schema_path": "schemas/order.json", **injected},
+            "config": {"schema_path": "schemas/order.json"},
         },
         {
             "name": "rules",
             "type": "python",
-            "config": {"callable": "judges/rules.py:score", **injected},
+            "config": {"callable": "judges/rules.py:score"},
         },
     ]
     config_path.write_text(json.dumps(config))
@@ -103,3 +102,27 @@ def test_scorers_and_python_plugin_end_to_end(
     report = (run_dir / "report.html").read_text()
     for name in ("em", "schema", "rules"):
         assert name in report
+
+
+def test_missing_expected_fails_validation_before_any_model_call(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "fake")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
+    eval_root = tmp_path / ".gavel" / "evaluations"
+    eval_root.mkdir(parents=True)
+    monkeypatch.setattr(oneshot, "resolve_eval_root", lambda _: eval_root)
+    assert runner.invoke(app, ["create", "--eval", "noexp"]).exit_code == 0
+    eval_dir = eval_root / "noexp"
+    (eval_dir / "data" / "scenarios.json").write_text(json.dumps([{"id": "s1", "input": "one"}]))
+    config_path = eval_dir / "config" / "eval_config.json"
+    config = json.loads(config_path.read_text())
+    config["test_subjects"][0]["judges"] = [{"name": "em", "type": "exact_match"}]
+    config_path.write_text(json.dumps(config))
+
+    with capsys.disabled(), patch(
+        "gavel_ai.providers.factory.ProviderFactory.call_agent", new_callable=AsyncMock
+    ) as mock_agent:
+        result = runner.invoke(app, ["run", "--eval", "noexp"])
+    assert result.exit_code != 0
+    mock_agent.assert_not_called()

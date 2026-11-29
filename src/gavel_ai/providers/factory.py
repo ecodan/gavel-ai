@@ -4,13 +4,15 @@ Provider factory for creating and calling Pydantic-AI agents.
 Abstracts provider-specific configuration and provides unified interface for LLM calls.
 """
 
+import logging
 import os
 import time
-from typing import Any, Dict
+from typing import Any, Dict, FrozenSet, Optional, Set, Tuple, cast
 
 from pydantic import BaseModel, ConfigDict
 from pydantic_ai import Agent, models
 from pydantic_ai.providers import Provider
+from pydantic_ai.settings import ModelSettings
 
 from gavel_ai.core.exceptions import ProcessorError
 from gavel_ai.models.agents import ModelDefinition
@@ -36,6 +38,47 @@ except ImportError:
     GoogleCloudProvider = None  # type: ignore
 
 tracer = get_tracer(__name__)
+logger = logging.getLogger(__name__)
+
+# model_parameters keys forwarded to pydantic-ai ModelSettings. Providers read settings with
+# dict.get(), so a key a given provider does not use (e.g. ``seed`` on Anthropic) is ignored
+# rather than raising; no per-provider filtering is needed (ADR-9 spike).
+SUPPORTED_MODEL_SETTINGS: FrozenSet[str] = frozenset(
+    {
+        "temperature",
+        "max_tokens",
+        "top_p",
+        "seed",
+        "presence_penalty",
+        "frequency_penalty",
+        "stop_sequences",
+        "timeout",
+    }
+)
+
+_WARNED_UNSUPPORTED: Set[Tuple[str, str]] = set()
+
+
+def to_model_settings(
+    model_parameters: Optional[Dict[str, Any]], model_id: str = "unknown"
+) -> ModelSettings:
+    """Map a ``model_parameters`` dict to pydantic-ai ``ModelSettings``.
+
+    Keys outside ``SUPPORTED_MODEL_SETTINGS`` are dropped with one WARNING per
+    (model_id, key) per process.
+    """
+    settings: Dict[str, Any] = {}
+    for key, value in (model_parameters or {}).items():
+        if key in SUPPORTED_MODEL_SETTINGS:
+            settings[key] = value
+            continue
+        if (model_id, key) not in _WARNED_UNSUPPORTED:
+            _WARNED_UNSUPPORTED.add((model_id, key))
+            logger.warning(
+                f"Unsupported model parameter '{key}' for model '{model_id}' ignored - "
+                f"Supported: {sorted(SUPPORTED_MODEL_SETTINGS)}"
+            )
+    return cast(ModelSettings, settings)
 
 
 class ProviderResult(BaseModel):
@@ -226,7 +269,10 @@ class ProviderFactory:
 
                 # Create agent with the configured model and output type
                 # output_type can be str (default) for raw text or a Pydantic model for structured data
-                agent = Agent(model=model, output_type=output_type)
+                model_settings = to_model_settings(
+                    model_def.model_parameters, model_def.model_version
+                )
+                agent = Agent(model=model, output_type=output_type, model_settings=model_settings)
 
                 return agent
 

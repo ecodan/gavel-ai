@@ -31,7 +31,10 @@ Run artifacts are stored under `.gavel/evaluations/{eval_name}/runs/{run_id}/`.
         │   └── snapshot_metadata.json
         ├── .workflow_status            # Step completion log (JSONL, append-only)
         ├── results_raw.jsonl           # OutputRecord per scenario × variant
-        ├── results_judged.jsonl        # JudgedRecord per scenario × variant × judge
+        ├── results_judged.jsonl        # One entry per raw record, with judges[] (rewritten on every judge pass)
+        ├── results_deterministic.json  # Population metrics (classifier / regression) per variant
+        ├── judge_specs.json            # The judges that produced the scores
+        ├── manifest.json               # Run summary, milestone flags
         ├── telemetry.jsonl             # TelemetrySpan records
         ├── run_metadata.json           # Run summary
         └── report.html                 # Generated HTML report
@@ -46,7 +49,9 @@ One JSON record per line. Each record is an `OutputRecord` — the raw processor
 | Field | Type | Description |
 |-------|------|-------------|
 | `test_subject` | `string` | Test subject identifier (prompt name or remote system ID) |
-| `variant_id` | `string` | Model/agent variant ID used for this execution |
+| `variant_id` | `string` | The configured variant key (an entry of `eval_config.variants`; unique per run). Runs written before trials existed hold the model version string here instead. |
+| `model_version` | `string \| null` | Model version the variant resolved to; absent in older runs |
+| `trial` | `integer` | Zero-based trial index (`execution.trials`); absent (= 0) in older runs |
 | `scenario_id` | `string` | Scenario identifier from scenarios.json |
 | `processor_output` | `string` | Raw string output from the model |
 | `timing_ms` | `integer` | Execution wall-clock time in milliseconds |
@@ -64,28 +69,100 @@ One JSON record per line. Each record is an `OutputRecord` — the raw processor
 | `external_outcome` | `string` | Transport-observed outcome: `"process_failure"` or `"process_success_with_issue"`. Present only when `error` is non-null. |
 | `external_tier` | `string` | Pre-computed `IssueTier` (`"ERROR"` or `"WARNING"`) derived by `classify_external_outcome` from `external_outcome` and the `abort_on_*` flags. Used by the pipeline's `should_halt` path without re-deriving the tier. |
 
-**Join key:** `(test_subject, variant_id, scenario_id)`
+**Record key:** `(scenario_id, variant_id, trial)`
 
 ---
 
 ## results_judged.jsonl
 
-One JSON record per line. Each record is a `JudgedRecord` — one judge evaluation per `OutputRecord`.
+One JSON record per line: one entry per record of `results_raw.jsonl`, joined on
+`(scenario_id, variant_id, trial)`. Each entry is the raw record (without `metadata`) plus
+`judges[]`.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `test_subject` | `string` | Test subject identifier |
-| `variant_id` | `string` | Model/agent variant ID |
-| `scenario_id` | `string` | Scenario identifier |
-| `judge_id` | `string` | Judge name from eval_config.json |
-| `score` | `float` | Score on 0.0–1.0 scale (judge's native scale, clamped) |
-| `reasoning` | `string \| null` | Judge's explanation; `null` if evaluation errored |
-| `error` | `string \| null` | Error message if judging failed; `null` on success |
-| `timestamp` | `string` | ISO 8601 timestamp of evaluation |
+| *(raw record fields)* | | `test_subject`, `variant_id`, `model_version`, `trial`, `scenario_id`, `processor_output`, `timing_ms`, `tokens_prompt`, `tokens_completion`, `error`, `timestamp` |
+| `judges` | `object[]` | One element per per-record judge that scored the record (LLM, scorer, plugin and external judges) |
 
-**Join key:** `(test_subject, variant_id, scenario_id)` joins to `results_raw.jsonl`.
+Each `judges[]` element:
 
-**Score normalization:** DeepEval's native 0.0–1.0 score is used directly, clamped to [0.0, 1.0]. External/custom judge scores are likewise clamped to [0.0, 1.0].
+| Field | Type | Description |
+|-------|------|-------------|
+| `judge_id` | `string` | Judge name from eval_config.json; for an external judge, `system_id` or `name` |
+| `score` | `float` | Score on the 0.0-1.0 scale |
+| `reasoning` | `string \| null` | Judge's explanation |
+| `evidence` | `string \| null` | Supporting evidence (LLM judges) |
+| `error` | `string \| null` | Set when an external judge reported an error; such a score is excluded from statistics |
+
+**Rewrite semantics:** this file is derived data. Every judge pass (`oneshot run` and `oneshot judge`) rewrites it whole, atomically (temp file + rename). Re-judging therefore never duplicates entries, and old and new judges never mix. Runs judged before this change may contain duplicate entries; readers keep the last one per `(scenario_id, variant_id, trial)` and log a warning.
+
+**Score normalization:** DeepEval's native 0.0-1.0 score is used directly, clamped to [0.0, 1.0]. External/custom judge scores are likewise clamped to [0.0, 1.0].
+
+---
+
+## results_deterministic.json
+
+Population-level results of deterministic judges (`classifier`, `regression`), computed **per variant**.
+
+```json
+{"schema_version": 1, "results": [ { ...DeterministicRunResult... } ]}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `metric_name` | `string` | Judge name (judge id) |
+| `judge_type` | `string` | `classifier` or `regression` |
+| `report_metric` | `string` | Metric computed (e.g. `accuracy`, `f1`, `mean_absolute_error`) |
+| `variant_id` | `string \| null` | Variant the metric was computed for |
+| `population_score` | `float \| null` | The metric over all non-skipped samples; `null` when every sample was skipped |
+| `higher_is_better` | `boolean` | Score direction of `report_metric` |
+| `details` | `object \| null` | Reserved for per-class details |
+| `samples` | `object[]` | Per-sample results (below) |
+
+Sample fields: `scenario_id`, `trial`, `prediction`, `actual` (classifier: **normalized** labels, `strip().lower()`; regression: `str(float)`), `match` (classifier), `raw_score` (regression signed error), `probability` (reserved), `skip_reason` (non-null for skipped samples; skipped samples are excluded from the metric).
+
+The file is rewritten on every judge pass, and always present after one (with `"results": []` when no deterministic judge is configured).
+
+---
+
+## judge_specs.json
+
+Describes the judges that produced the scores of a run, written on every judge pass from the configuration the run actually scored with (after `config_ref` / `markdown_path` resolution).
+
+```json
+{"schema_version": 1, "judges": [ { ...JudgeSpec... } ]}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `judge_id` | `string` | The id used on records |
+| `type` | `string` | Judge type |
+| `kind` | `string` | `llm`, `scorer`, `plugin`, `deterministic` or `external` (read from the judge class' `kind` attribute; `external` whenever `protocol` is set) |
+| `threshold` | `float \| null` | Effective pass/fail threshold: `config.threshold`, else `threshold`, else the class `default_threshold`; `null` means pass rate is undefined |
+| `higher_is_better` | `boolean` | Score direction (`true` for every per-record judge) |
+| `report_metric` | `string \| null` | Deterministic judges only |
+| `metric_params` | `object` | Deterministic judges only: parameters the metric needs (e.g. `beta`) |
+| `config_hash` | `string` | sha256 of the judge's resolved, un-templated configuration |
+
+`config_hash` covers `type`, effective threshold, `criteria`, `evaluation_steps`, the resolved `model` and `config`, plus the content hash of any file the config names inside the eval directory (`callable` targets and keys ending in `_path`). It excludes `_gavel_*` keys, `api_key` and `base_url`, so rotating a key or moving the repository does not change it, while editing a `config_ref` TOML, Markdown file, schema or plugin does. Scenario edits do not change it.
+
+Readers fall back to the run's `.config/eval_config.json` snapshot, then to the current eval config, when the file is absent (runs from before this change), logging a warning.
+
+---
+
+## manifest.json
+
+Written by the report step on every judge pass.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `timestamp`, `run_id`, `eval_name`, `config_hash` | | Identity of the run |
+| `scenario_count` | `integer` | Number of **distinct** scenario ids |
+| `variant_count` | `integer` | Number of variants |
+| `trials` | `integer` | Trials per (scenario, variant) |
+| `gavel_version` | `string` | Installed `gavel-ai` version (`importlib.metadata`) |
+| `judge_count`, `processor_type`, `status`, `completed_count`, `failed_count`, `duration_seconds` | | Run summary |
+| `is_milestone`, `milestone_comment`, `milestone_timestamp` | | Set by `gavel oneshot milestone`; carried over when the manifest is rewritten |
 
 ---
 

@@ -190,8 +190,8 @@ class TestJudgeRunnerMixed:
             await step.execute(run_ctx)
 
         assert run_ctx.deterministic_metrics is not None
-        assert "label_acc" in run_ctx.deterministic_metrics
-        metric = run_ctx.deterministic_metrics["label_acc"]
+        assert "label_acc" in run_ctx.deterministic_metrics["claude-test"]
+        metric = run_ctx.deterministic_metrics["claude-test"]["label_acc"]
         assert metric.population_score == pytest.approx(1.0)
         assert len(metric.samples) == 3
 
@@ -246,7 +246,7 @@ class TestJudgeRunnerMixed:
         ):
             await step.execute(run_ctx)
 
-        samples = run_ctx.deterministic_metrics["label_acc"].samples
+        samples = run_ctx.deterministic_metrics["claude-test"]["label_acc"].samples
         sample_map = {s.scenario_id: s for s in samples}
         assert sample_map["s1"].match is True   # pos == pos
         assert sample_map["s2"].match is True   # pos == pos

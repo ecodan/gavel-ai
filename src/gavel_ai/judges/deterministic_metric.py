@@ -15,7 +15,7 @@ Registered as "classifier" and "regression" in JudgeRegistry.
 import json
 import logging
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, ClassVar, Dict, List, Optional, Sequence
 
 from gavel_ai.core.exceptions import ConfigError
 from gavel_ai.models.config import JudgeConfig
@@ -46,6 +46,58 @@ except ImportError:
     pass  # scikit-learn not installed; will raise at use time
 
 
+# True when a larger value is better. Every key of SKLEARN_METRIC_REGISTRY must appear here.
+METRIC_DIRECTION: Dict[str, bool] = {
+    "accuracy": True,
+    "f1": True,
+    "fbeta": True,
+    "mean_absolute_error": False,
+    "mean_squared_error": False,
+    "r2_score": True,
+}
+
+# Metrics computed on numeric targets; all others operate on string labels.
+REGRESSION_METRICS = frozenset({"mean_absolute_error", "mean_squared_error", "r2_score"})
+
+
+def compute_population_metric(
+    report_metric: str,
+    y_true: Sequence[Any],
+    y_pred: Sequence[Any],
+    *,
+    probabilities: Optional[Sequence[Any]] = None,
+    params: Optional[Dict[str, Any]] = None,
+) -> float:
+    """Compute one population metric; the single implementation of every metric.
+
+    ``ClassifierMetric.compute()``, ``RegressionMetric.compute()`` and the statistics
+    layer (which calls it on resampled scenarios) all go through this function.
+
+    Args:
+        report_metric: Key of ``SKLEARN_METRIC_REGISTRY``.
+        y_true: Actual values (strings as persisted are accepted for regression
+            metrics and converted to float).
+        y_pred: Predicted values.
+        probabilities: Predicted probabilities, for probability metrics.
+        params: Metric parameters (e.g. ``beta``).
+
+    Raises:
+        ConfigError: If ``report_metric`` is unknown or scikit-learn is missing.
+    """
+    metric_fn = SKLEARN_METRIC_REGISTRY.get(report_metric)
+    if metric_fn is None:
+        raise ConfigError(
+            f"unknown report_metric '{report_metric}' - "
+            f"Available: {list(SKLEARN_METRIC_REGISTRY.keys())}"
+        )
+    kwargs: Dict[str, Any] = dict(params or {})
+    if probabilities is not None:
+        kwargs["probabilities"] = probabilities
+    if report_metric in REGRESSION_METRICS:
+        return float(metric_fn([float(v) for v in y_true], [float(v) for v in y_pred], **kwargs))
+    return float(metric_fn(list(y_true), list(y_pred), **kwargs))
+
+
 def _resolve_path(obj: Any, dotted_key: str) -> Any:
     """
     Navigate a nested dict using a dotted-path key (e.g. "result.label").
@@ -70,6 +122,10 @@ class DeterministicMetric(ABC):
     Subclasses implement evaluate_sample() for per-record scoring and
     compute() to aggregate into a population metric using scikit-learn.
     """
+
+    kind: ClassVar[str] = "deterministic"
+    needs_model: ClassVar[bool] = False
+    default_threshold: ClassVar[Optional[float]] = None
 
     def __init__(self, config: JudgeConfig) -> None:
         self.config: JudgeConfig = config
@@ -197,8 +253,11 @@ class ClassifierMetric(DeterministicMetric):
             self._samples.append(result)
             return result
 
-        actual = str(actual_value)
-        match = prediction.strip().lower() == actual.strip().lower()
+        # Labels are normalized once so the scored arrays, the per-sample match flag and
+        # the persisted samples all agree.
+        prediction = prediction.strip().lower()
+        actual = str(actual_value).strip().lower()
+        match = prediction == actual
 
         self._y_true.append(actual)
         self._y_pred.append(prediction)
@@ -215,13 +274,9 @@ class ClassifierMetric(DeterministicMetric):
     def compute(self) -> DeterministicRunResult:
         population_score: Optional[float] = None
         if self._y_true:
-            metric_fn = SKLEARN_METRIC_REGISTRY.get(self.report_metric)
-            if metric_fn is None:
-                raise ConfigError(
-                    f"ClassifierMetric '{self.name}': unknown report_metric '{self.report_metric}' - "
-                    f"Available: {list(SKLEARN_METRIC_REGISTRY.keys())}"
-                )
-            population_score = float(metric_fn(self._y_true, self._y_pred, beta=self.beta))
+            population_score = compute_population_metric(
+                self.report_metric, self._y_true, self._y_pred, params={"beta": self.beta}
+            )
 
         return DeterministicRunResult(
             metric_name=self.name,
@@ -229,6 +284,7 @@ class ClassifierMetric(DeterministicMetric):
             report_metric=self.report_metric,
             population_score=population_score,
             samples=list(self._samples),
+            higher_is_better=METRIC_DIRECTION.get(self.report_metric, True),
         )
 
 
@@ -319,13 +375,9 @@ class RegressionMetric(DeterministicMetric):
     def compute(self) -> DeterministicRunResult:
         population_score: Optional[float] = None
         if self._y_true:
-            metric_fn = SKLEARN_METRIC_REGISTRY.get(self.report_metric)
-            if metric_fn is None:
-                raise ConfigError(
-                    f"RegressionMetric '{self.name}': unknown report_metric '{self.report_metric}' - "
-                    f"Available: {list(SKLEARN_METRIC_REGISTRY.keys())}"
-                )
-            population_score = float(metric_fn(self._y_true, self._y_pred))
+            population_score = compute_population_metric(
+                self.report_metric, self._y_true, self._y_pred
+            )
 
         return DeterministicRunResult(
             metric_name=self.name,
@@ -333,6 +385,7 @@ class RegressionMetric(DeterministicMetric):
             report_metric=self.report_metric,
             population_score=population_score,
             samples=list(self._samples),
+            higher_is_better=METRIC_DIRECTION.get(self.report_metric, True),
         )
 
 

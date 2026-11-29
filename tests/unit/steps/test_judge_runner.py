@@ -15,6 +15,7 @@ from gavel_ai.core.exceptions import ConfigError
 from gavel_ai.core.steps.base import StepPhase
 from gavel_ai.core.steps.judge_runner import (
     JudgeRunnerStep,
+    prepare_judge_configs,
     _resolve_scenario_field,
     _validate_geval_expected_output,
     get_model_definition,
@@ -112,21 +113,9 @@ class TestJudgeRunnerStep:
         """execute extracts all judges from test_subjects."""
         step = JudgeRunnerStep(mock_logger)
 
-        mock_judge1 = MagicMock(spec=JudgeConfig)
-        mock_judge1.name = "judge1"
-        mock_judge1.model = None
-        mock_judge1.config = None
-        mock_judge1.markdown_path = None
-        mock_judge1.criteria = None
-        mock_judge1.evaluation_steps = None
+        mock_judge1 = JudgeConfig(name="judge1", type="deepeval.answer_relevancy")
 
-        mock_judge2 = MagicMock(spec=JudgeConfig)
-        mock_judge2.name = "judge2"
-        mock_judge2.model = None
-        mock_judge2.config = None
-        mock_judge2.markdown_path = None
-        mock_judge2.criteria = None
-        mock_judge2.evaluation_steps = None
+        mock_judge2 = JudgeConfig(name="judge2", type="deepeval.answer_relevancy")
 
         mock_subject1 = MagicMock(spec=TestSubject)
         mock_subject1.judges = [mock_judge1]
@@ -145,24 +134,17 @@ class TestJudgeRunnerStep:
         mock_context.processor_results = []
         mock_context.test_subject = "test"
 
-        with pytest.raises(Exception):  # Will fail in JudgeExecutor, but that's OK
-            await step.execute(mock_context)
+        prepared = prepare_judge_configs(mock_context, run_preflight=False)
 
-        # The test verifies that both judges were extracted (implicit in the code flow)
+        # Judges are extracted from every test subject, in order
+        assert [j.name for j in prepared.configs] == ["judge1", "judge2"]
 
     @pytest.mark.asyncio
     async def test_execute_resolves_model_ids(self, mock_logger: logging.Logger):
         """execute resolves custom model IDs in judge configurations."""
         step = JudgeRunnerStep(mock_logger)
 
-        mock_judge = MagicMock(spec=JudgeConfig)
-        mock_judge.name = "test-judge"
-        mock_judge.model = "custom-model"
-        mock_judge.config = {"model": "custom-model"}
-        mock_judge.config_ref = None
-        mock_judge.markdown_path = None
-        mock_judge.criteria = None
-        mock_judge.evaluation_steps = None
+        mock_judge = JudgeConfig(name="test-judge", model="custom-model", config={"model": "custom-model"}, type="deepeval.answer_relevancy")
 
         mock_subject = MagicMock(spec=TestSubject)
         mock_subject.judges = [mock_judge]
@@ -187,27 +169,22 @@ class TestJudgeRunnerStep:
         mock_context.processor_results = []
         mock_context.test_subject = "test"
 
-        with pytest.raises(Exception):  # Will fail in JudgeExecutor, but that's OK
-            await step.execute(mock_context)
+        prepared = prepare_judge_configs(mock_context, run_preflight=False)
 
-        # Verify model was resolved
-        assert mock_judge.model == "claude-resolved"
-        assert mock_judge.config["model"] == "claude-resolved"
-        assert mock_judge.config["model_family"] == "claude"
+        # Resolution happens on a deep copy; the cached config object is untouched
+        resolved = prepared.configs[0]
+        assert resolved.model == "claude-resolved"
+        assert resolved.config["model"] == "claude-resolved"
+        assert resolved.config["model_family"] == "claude"
+        assert mock_judge.model == "custom-model"
+        assert mock_judge.config == {"model": "custom-model"}
 
     @pytest.mark.asyncio
     async def test_execute_handles_judge_with_config_model(self, mock_logger: logging.Logger):
         """execute resolves model from config dict."""
         step = JudgeRunnerStep(mock_logger)
 
-        mock_judge = MagicMock(spec=JudgeConfig)
-        mock_judge.name = "test-judge"
-        mock_judge.model = None
-        mock_judge.config = {"model": "config-model"}
-        mock_judge.config_ref = None
-        mock_judge.markdown_path = None
-        mock_judge.criteria = None
-        mock_judge.evaluation_steps = None
+        mock_judge = JudgeConfig(name="test-judge", config={"model": "config-model"}, type="deepeval.answer_relevancy")
 
         mock_subject = MagicMock(spec=TestSubject)
         mock_subject.judges = [mock_judge]
@@ -232,11 +209,11 @@ class TestJudgeRunnerStep:
         mock_context.processor_results = []
         mock_context.test_subject = "test"
 
-        with pytest.raises(Exception):  # Will fail in JudgeExecutor
-            await step.execute(mock_context)
+        prepared = prepare_judge_configs(mock_context, run_preflight=False)
 
-        # Model should be resolved from config
-        assert mock_judge.config["model"] == "gpt-resolved"
+        # Model should be resolved from config on the prepared copy only
+        assert prepared.configs[0].config["model"] == "gpt-resolved"
+        assert mock_judge.config["model"] == "config-model"
 
     @pytest.mark.asyncio
     async def test_execute_raises_config_error_on_model_resolution_failure(
@@ -245,12 +222,7 @@ class TestJudgeRunnerStep:
         """execute raises ConfigError if model resolution fails."""
         step = JudgeRunnerStep(mock_logger)
 
-        mock_judge = MagicMock(spec=JudgeConfig)
-        mock_judge.name = "test-judge"
-        mock_judge.model = "nonexistent-model"
-        mock_judge.config = None
-        mock_judge.config_ref = None
-        mock_judge.markdown_path = None
+        mock_judge = JudgeConfig(name="test-judge", model="nonexistent-model", type="deepeval.answer_relevancy")
 
         mock_subject = MagicMock(spec=TestSubject)
         mock_subject.judges = [mock_judge]
@@ -268,19 +240,13 @@ class TestJudgeRunnerStep:
             await step.execute(mock_context)
 
     @pytest.mark.asyncio
-    async def test_execute_sets_evaluation_results_in_context(self, mock_logger: logging.Logger):
+    async def test_execute_sets_evaluation_results_in_context(
+        self, mock_logger: logging.Logger, mock_deepeval_metrics
+    ):
         """execute sets evaluation_results in context using OutputRecord inputs."""
         step = JudgeRunnerStep(mock_logger)
 
-        mock_judge = MagicMock(spec=JudgeConfig)
-        mock_judge.name = "test-judge"
-        mock_judge.type = "deepeval.answer_relevancy"
-        mock_judge.model = None
-        mock_judge.config = None
-        mock_judge.config_ref = None
-        mock_judge.markdown_path = None
-        mock_judge.criteria = None
-        mock_judge.evaluation_steps = None
+        mock_judge = JudgeConfig(name="test-judge", type="deepeval.answer_relevancy")
 
         mock_subject = MagicMock(spec=TestSubject)
         mock_subject.judges = [mock_judge]
@@ -329,19 +295,13 @@ class TestJudgeRunnerStep:
         assert mock_context.evaluation_results[0]["judges"] == [{"name": "judge1", "score": 8}]
 
     @pytest.mark.asyncio
-    async def test_execute_groups_by_variant_id(self, mock_logger: logging.Logger):
+    async def test_execute_groups_by_variant_id(
+        self, mock_logger: logging.Logger, mock_deepeval_metrics
+    ):
         """execute groups records by variant_id and calls execute_batch once per variant."""
         step = JudgeRunnerStep(mock_logger)
 
-        mock_judge = MagicMock(spec=JudgeConfig)
-        mock_judge.name = "test-judge"
-        mock_judge.type = "deepeval.answer_relevancy"
-        mock_judge.model = None
-        mock_judge.config = None
-        mock_judge.config_ref = None
-        mock_judge.markdown_path = None
-        mock_judge.criteria = None
-        mock_judge.evaluation_steps = None
+        mock_judge = JudgeConfig(name="test-judge", type="deepeval.answer_relevancy")
 
         mock_subject = MagicMock(spec=TestSubject)
         mock_subject.judges = [mock_judge]
@@ -494,19 +454,11 @@ class TestGEvalFieldMappingInjection:
     """Tests that JudgeRunnerStep injects field_mapping into GEval judge configs."""
 
     @pytest.mark.asyncio
-    async def test_field_mapping_injected_into_geval_config(self, mock_logger):
+    async def test_field_mapping_injected_into_geval_config(self, mock_logger, mock_deepeval_metrics):
         """field_mapping from ScenariosConfig is injected into each GEval judge's config."""
         step = JudgeRunnerStep(mock_logger)
 
-        geval_judge = MagicMock(spec=JudgeConfig)
-        geval_judge.name = "quality"
-        geval_judge.type = "deepeval.geval"
-        geval_judge.model = None
-        geval_judge.config = {"model": "gpt-4", "criteria": "x", "evaluation_steps": []}
-        geval_judge.config_ref = None
-        geval_judge.markdown_path = None
-        geval_judge.criteria = None
-        geval_judge.evaluation_steps = None
+        geval_judge = JudgeConfig(name="quality", type="deepeval.geval", config={"model": "gpt-4", "criteria": "x", "evaluation_steps": [], "api_key": "sk-test"})
 
         mock_subject = MagicMock(spec=TestSubject)
         mock_subject.judges = [geval_judge]
@@ -539,24 +491,21 @@ class TestGEvalFieldMappingInjection:
         with patch("gavel_ai.core.steps.judge_runner.JudgeExecutor"):
             await step.execute(mock_context)
 
-        assert geval_judge.config["field_mapping"] == {
+        prepared = prepare_judge_configs(mock_context, run_preflight=False)
+        assert prepared.configs[0].config["field_mapping"] == {
             "expected_output": "metadata.expected_schema"
         }
+        # the config object held by the eval context is not mutated
+        assert "field_mapping" not in geval_judge.config
 
     @pytest.mark.asyncio
-    async def test_validation_raises_config_error_before_execution(self, mock_logger):
+    async def test_validation_raises_config_error_before_execution(
+        self, mock_logger, mock_deepeval_metrics
+    ):
         """ConfigError is raised when scenarios lack expected_output before any judge runs."""
         step = JudgeRunnerStep(mock_logger)
 
-        geval_judge = MagicMock(spec=JudgeConfig)
-        geval_judge.name = "schema_compliance"
-        geval_judge.type = "deepeval.geval"
-        geval_judge.model = None
-        geval_judge.config = {"model": "gpt-4", "criteria": "x", "evaluation_steps": []}
-        geval_judge.config_ref = None
-        geval_judge.markdown_path = None
-        geval_judge.criteria = None
-        geval_judge.evaluation_steps = None
+        geval_judge = JudgeConfig(name="schema_compliance", type="deepeval.geval", config={"model": "gpt-4", "criteria": "x", "evaluation_steps": [], "api_key": "sk-test"})
 
         mock_subject = MagicMock(spec=TestSubject)
         mock_subject.judges = [geval_judge]
@@ -585,5 +534,6 @@ class TestGEvalFieldMappingInjection:
         mock_context.processor_results = []
         mock_context.test_subject = "test"
 
-        with pytest.raises(ConfigError, match="schema_compliance"):
+        with pytest.raises(ConfigError, match="requires expected_output") as exc_info:
             await step.execute(mock_context)
+        assert "schema_compliance" in str(exc_info.value)
