@@ -18,6 +18,8 @@ from typing import Any, Dict, List
 from gavel_ai.core.contexts import RunContext
 from gavel_ai.core.exceptions import ConfigError, ValidationError
 from gavel_ai.core.steps.base import Step, StepPhase, ValidationResult
+from gavel_ai.core.steps.judge_runner import find_varying_placeholders, prepare_judge_configs
+from gavel_ai.judges.judge_registry import JudgeRegistry
 from gavel_ai.models.config import EvalConfig, get_trials
 
 
@@ -105,6 +107,61 @@ class ValidatorStep(Step):
                 )
                 warnings.append(msg)
                 self.logger.warning(msg)
+
+    def _validate_judges(
+        self,
+        eval_config: EvalConfig,
+        context: RunContext,
+        scenarios: List[Any],
+        errors: List[str],
+        warnings: List[str],
+    ) -> None:
+        """Construct every in-process judge and run its preflight; no model is called.
+
+        Raises:
+            ConfigError: Naming the judge's config path for an unregistered type, a
+                constructor error, a failing ``preflight``, or a ``{{key}}`` criteria
+                placeholder whose value differs across scenarios.
+        """
+        locations: List[str] = [
+            f"test_subjects[{i}].judges[{j}]"
+            for i, subject in enumerate(eval_config.test_subjects)
+            for j in range(len(subject.judges or []))
+        ]
+        if not locations:
+            return
+        prepared = prepare_judge_configs(context, run_preflight=False)
+        for location, cfg in zip(locations, prepared.configs):
+            if cfg.protocol in ("http", "script"):
+                continue
+            if JudgeRegistry._registry.get(cfg.type) is None:
+                self._fail(
+                    context, errors, warnings,
+                    f"{location}: judge type '{cfg.type}' is not registered "
+                    f"(available: {', '.join(JudgeRegistry.list_available())})",
+                    "Check the type spelling or install the plugin that provides it",
+                )
+            try:
+                instance = JudgeRegistry.create(cfg)
+                preflight = getattr(instance, "preflight", None)
+                if callable(preflight):
+                    preflight(scenarios)
+            except Exception as e:  # noqa: BLE001 - re-raised as a located ConfigError
+                self._fail(
+                    context, errors, warnings,
+                    f"{location} ('{cfg.name}', type '{cfg.type}'): {e}",
+                    "Fix the judge configuration or the scenarios it refers to",
+                )
+        for location, cfg in zip(locations, prepared.resolved):
+            varying = find_varying_placeholders(cfg, scenarios)
+            if varying:
+                detail = "; ".join(f"{{{{{k}}}}} in {', '.join(w)}" for k, w in varying.items())
+                self._fail(
+                    context, errors, warnings,
+                    f"{location} ('{cfg.name}'): placeholder(s) differ across scenarios ({detail}) "
+                    "but criteria are rendered once per judge",
+                    "Use scenarios.field_mapping to give the judge per-scenario values",
+                )
 
     async def execute(self, context: RunContext) -> None:
         """
@@ -230,18 +287,8 @@ class ValidatorStep(Step):
                             f"Add config/prompts/{subject.prompt_name}.toml"
                         )
 
-        # 8. Warn for unregistered judge types (no raise - advisory only)
-        from gavel_ai.judges.judge_registry import JudgeRegistry
-        available_judges = set(JudgeRegistry.list_available())
-        for subject in eval_config.test_subjects:
-            for judge in (subject.judges or []):
-                if judge.type not in available_judges:
-                    warnings.append(f"Judge type '{judge.type}' is not registered in JudgeRegistry")
-                    self.logger.warning(
-                        f"Judge type '{judge.type}' is not registered - may fail at runtime"
-                    )
-
         # 9. Validate scenarios not empty and IDs are unique
+        scenarios: List[Any] = []
         try:
             scenarios = context.eval_context.scenarios.read()
             if not scenarios:
@@ -273,6 +320,9 @@ class ValidatorStep(Step):
             raise
         except Exception:
             pass  # Scenarios may not be present for all workflow types
+
+        # 10. Judges: constructible, registered, scenario data satisfies each preflight
+        self._validate_judges(eval_config, context, scenarios, errors, warnings)
 
         # All validations passed
         context.validation_result = ValidationResult(is_valid=True, errors=[], warnings=warnings)

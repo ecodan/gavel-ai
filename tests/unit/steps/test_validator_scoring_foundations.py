@@ -1,13 +1,16 @@
 """ValidatorStep identity / trials checks (trustworthy-scores P1)."""
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Iterator, List
 
 import pytest
 
 from gavel_ai.core.exceptions import ConfigError
 from gavel_ai.core.steps.validator import ValidatorStep
-from gavel_ai.models.config import EvalConfig, ExecutionConfig, get_trials
+from gavel_ai.judges.base import Judge
+from gavel_ai.judges.judge_registry import JudgeRegistry
+from gavel_ai.models.config import ExecutionConfig, JudgeConfig, get_trials
+from gavel_ai.models.runtime import JudgeResult, Scenario
 
 LOGGER = logging.getLogger("test")
 pytestmark = pytest.mark.unit
@@ -84,3 +87,87 @@ def test_get_trials_default_and_configured(eval_builder: Any) -> None:
 def test_trials_bounds(bad: int) -> None:
     with pytest.raises(ValueError):
         ExecutionConfig(trials=bad)
+
+
+# ---------------------------------------------------------------------------
+# Judge construction / preflight / placeholder guard (task 8)
+# ---------------------------------------------------------------------------
+
+BOOM = "test.boom_ctor"
+NEEDY = "test.needy"
+
+
+class BoomJudge(Judge):
+    def __init__(self, config: JudgeConfig) -> None:
+        raise RuntimeError("bad constructor config")
+
+    async def evaluate(self, scenario: Scenario, subject_output: str) -> JudgeResult:
+        return JudgeResult(score=1.0)
+
+
+class NeedyJudge(Judge):
+    constructed: int = 0
+
+    def preflight(self, scenarios: List[Scenario]) -> None:
+        missing = [s.id for s in scenarios if not s.expected_behavior]
+        if missing:
+            raise ConfigError(f"needs expected for {missing}")
+
+    async def evaluate(self, scenario: Scenario, subject_output: str) -> JudgeResult:
+        raise AssertionError("no model/judge call may happen during validation")
+
+
+@pytest.fixture
+def registered() -> Iterator[None]:
+    JudgeRegistry.register(BOOM, BoomJudge)
+    JudgeRegistry.register(NEEDY, NeedyJudge)
+    try:
+        yield
+    finally:
+        JudgeRegistry._registry.pop(BOOM, None)
+        JudgeRegistry._registry.pop(NEEDY, None)
+
+
+async def test_unregistered_type_fails(eval_builder: Any) -> None:
+    fx = eval_builder(models={"m": dict(MODEL)}, judges=[_judge("a", type="nope.nothing")])
+    with pytest.raises(ConfigError, match=r"test_subjects\[0\]\.judges\[0\].*nope\.nothing"):
+        await ValidatorStep(LOGGER).execute(fx.run_context())
+
+
+async def test_constructor_error_becomes_config_error(eval_builder: Any, registered: None) -> None:
+    fx = eval_builder(models={"m": dict(MODEL)}, judges=[_judge("a", type=BOOM)])
+    with pytest.raises(ConfigError, match=r"judges\[0\].*bad constructor config"):
+        await ValidatorStep(LOGGER).execute(fx.run_context())
+
+
+async def test_preflight_error_becomes_config_error(eval_builder: Any, registered: None) -> None:
+    scenarios = [{"id": "ok", "input": "x", "expected_behavior": "y"}, {"id": "gap", "input": "x"}]
+    fx = eval_builder(
+        models={"m": dict(MODEL)}, judges=[_judge("a", type="classifier"), _judge("n", type=NEEDY)],
+        scenarios=scenarios
+    )
+    with pytest.raises(ConfigError, match=r"judges\[1\].*\['gap'\]"):
+        await ValidatorStep(LOGGER).execute(fx.run_context())
+
+
+async def test_varying_placeholder_is_rejected(eval_builder: Any, registered: None) -> None:
+    fx = eval_builder(
+        models={"m": dict(MODEL)},
+        judges=[_judge("a", type=NEEDY, criteria="Reply about {{text}}")],
+    )
+    with pytest.raises(ConfigError, match=r"differ across scenarios.*field_mapping"):
+        await ValidatorStep(LOGGER).execute(fx.run_context())
+
+
+async def test_constant_placeholder_is_accepted(eval_builder: Any, registered: None) -> None:
+    scenarios = [{"id": f"s{i}", "input": {"lang": "en", "n": i}, "expected_behavior": "e"}
+                 for i in range(3)]
+    fx = eval_builder(
+        models={"m": dict(MODEL)},
+        judges=[_judge("a", type=NEEDY, criteria="Reply in {{lang}}")],
+        scenarios=scenarios,
+    )
+    ctx = fx.run_context()
+    (fx.eval_dir / "config" / "prompts" / "default.toml").write_text('v1 = "Answer: {{lang}}"')
+    await ValidatorStep(LOGGER).execute(ctx)
+    assert ctx.validation_result.is_valid
