@@ -7,6 +7,7 @@ Responsibilities:
 - Write results_deterministic.json and judge_specs.json
 - Generate manifest.json with config hash (milestone flags carried over)
 - Compute and save run_metadata.json
+- Compute and write run_stats.json (failure-tolerant)
 - Generate report.html via OneShotReporter
 
 Per Tech Spec 3.9: Extracted from run() lines 320-444.
@@ -23,6 +24,7 @@ import gavel_ai
 from gavel_ai.core.contexts import RunContext
 from gavel_ai.core.exceptions import ConfigError
 from gavel_ai.core.judge_specs import write_judge_specs
+from gavel_ai.core.run_stats import RUN_STATS_FILE, load_or_compute_run_stats
 from gavel_ai.core.steps.base import (
     DEFAULT_EVAL_ROOT,
     Step,
@@ -131,6 +133,30 @@ class ReportRunnerStep(Step):
             run_dir / "results_deterministic.json",
             json.dumps({"schema_version": 1, "results": results}, indent=2),
         )
+
+    def _write_run_stats(self, run_dir: Path, eval_config: Any) -> None:
+        """Compute and write ``run_stats.json``; log (never raise) on failure.
+
+        Always recomputes (``force``): a judge pass just rewrote the scores. On failure a
+        stale file from an earlier pass is removed so nothing shows outdated statistics.
+        """
+        try:
+            load_or_compute_run_stats(
+                run_dir,
+                eval_config.stats,
+                write=True,
+                variants=list(eval_config.variants),
+                force=True,
+                fallback_eval_config=eval_config,
+                log=self.logger,
+            )
+        except Exception:  # noqa: BLE001 - statistics are best-effort; the run continues
+            self.logger.error(
+                f"Could not compute run statistics for {run_dir.name}; "
+                "report.html shows means without confidence intervals",
+                exc_info=True,
+            )
+            (run_dir / RUN_STATS_FILE).unlink(missing_ok=True)
 
     @staticmethod
     def _carried_milestone_fields(manifest_file: Path) -> Dict[str, Any]:
@@ -270,6 +296,9 @@ class ReportRunnerStep(Step):
 
         self.logger.debug(f"Run metadata saved to {metadata_file}")
 
+        # Statistics: a failure must not lose the run, so the report falls back to bare means
+        self._write_run_stats(run_dir, eval_config)
+
         # Generate report
         report_path = run_dir / "report.html"
         templates_dir = Path(__file__).parent.parent.parent / "reporters" / "templates"
@@ -279,7 +308,7 @@ class ReportRunnerStep(Step):
         )
         reporter = OneShotReporter(reporter_config)
 
-        report_input = build_report_input(run_dir, run_context.eval_context)
+        report_input = build_report_input(run_dir, run_context.eval_context, self.logger)
 
         self.logger.debug(f"Generating report to {report_path}")
         report_content = await reporter.generate(report_input, "oneshot.html")

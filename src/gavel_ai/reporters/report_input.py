@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional
 
 from gavel_ai.core.contexts import EvalContext
 from gavel_ai.core.judge_specs import JudgeSpec, load_judge_specs
+from gavel_ai.core.run_stats import RunStats, load_or_compute_run_stats
 from gavel_ai.core.score_table import read_judged_entries
 from gavel_ai.models.runtime import DeterministicRunResult
 
@@ -33,6 +34,7 @@ class ReportInput:
     deterministic_metrics: Optional[Dict[str, Dict[str, DeterministicRunResult]]] = None
     scenario_inputs: Dict[str, str] = field(default_factory=dict)
     judge_specs: Dict[str, JudgeSpec] = field(default_factory=dict)
+    run_stats: Optional[RunStats] = None
     run_id: str = "unknown"
     trials: int = 1
 
@@ -60,13 +62,39 @@ def _read_deterministic(run_dir: Path) -> Dict[str, Dict[str, DeterministicRunRe
     return nested
 
 
-def build_report_input(run_dir: Path, eval_ctx: EvalContext) -> ReportInput:
+def _load_run_stats(
+    run_dir: Path, eval_config: Any, log: logging.Logger
+) -> Optional[RunStats]:
+    """Statistics for the report; ``None`` (bare means) when they cannot be computed."""
+    try:
+        return load_or_compute_run_stats(
+            run_dir,
+            eval_config.stats,
+            write=False,
+            variants=list(eval_config.variants),
+            fallback_eval_config=eval_config,
+            log=log,
+        )
+    except Exception:  # noqa: BLE001 - the report still renders without statistics
+        log.error(
+            f"Could not compute run statistics for {run_dir.name}; "
+            "the report shows means without confidence intervals",
+            exc_info=True,
+        )
+        return None
+
+
+def build_report_input(
+    run_dir: Path, eval_ctx: EvalContext, log: Optional[logging.Logger] = None
+) -> ReportInput:
     """Assemble the report input for ``run_dir`` from the artifacts on disk.
 
+    Statistics come from ``run_stats.json`` (recomputed when stale).
     Judged entries come from ``results_judged.jsonl``; when a run has not been judged
     (no file) every raw record is listed with no judges, so scenarios and outputs still
     render. The eval config and scenarios come from ``eval_ctx``.
     """
+    active_log: logging.Logger = log or logger
     raw: List[Dict[str, Any]] = _read_raw(run_dir)
     judged: List[Dict[str, Any]] = read_judged_entries(run_dir)
     if not judged:
@@ -90,7 +118,7 @@ def build_report_input(run_dir: Path, eval_ctx: EvalContext) -> ReportInput:
     try:
         scenario_inputs = {s.scenario_id: str(s.input) for s in eval_ctx.scenarios.read()}
     except Exception as e:  # noqa: BLE001 - the report still renders without inputs
-        logger.warning(f"Could not read scenarios for report inputs: {e}")
+        active_log.warning(f"Could not read scenarios for report inputs: {e}")
 
     distinct_scenarios: int = len({e["scenario_id"] for e in judged})
     trials: int = int(manifest.get("trials") or (max((int(e.get("trial", 0) or 0) for e in judged), default=0) + 1))
@@ -119,6 +147,7 @@ def build_report_input(run_dir: Path, eval_ctx: EvalContext) -> ReportInput:
         deterministic_metrics=_read_deterministic(run_dir),
         scenario_inputs=scenario_inputs,
         judge_specs=load_judge_specs(run_dir, eval_config),
+        run_stats=_load_run_stats(run_dir, eval_config, active_log),
         run_id=str(manifest.get("run_id") or run_dir.name),
         trials=trials,
     )

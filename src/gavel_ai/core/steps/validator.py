@@ -13,7 +13,7 @@ Per Tech Spec 3.9: Extracted from run() lines 126-143.
 
 import logging
 from collections import Counter
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from gavel_ai.core.contexts import RunContext
 from gavel_ai.core.exceptions import ConfigError, ValidationError
@@ -242,6 +242,18 @@ class ValidatorStep(Step):
 
         # 5b. Variant keys and judge ids must be unique (they are record identity)
         self._check_identity_uniqueness(eval_config, context, errors, warnings)
+
+        # 5b'. The statistics reference variant must be one of the variants
+        reference: Optional[str] = eval_config.stats.reference_variant
+        if reference is not None and reference not in eval_config.variants:
+            self._fail(
+                context,
+                errors,
+                warnings,
+                f"stats.reference_variant '{reference}' is not in variants "
+                f"{list(eval_config.variants)}",
+                "Set stats.reference_variant to one of the configured variants",
+            )
 
         # 5c. Seeded variants repeat identical samples across trials
         self._warn_trials_with_seed(eval_config, agents_config, warnings)

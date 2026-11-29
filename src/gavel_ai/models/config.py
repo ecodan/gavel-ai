@@ -155,6 +155,27 @@ class ExecutionConfig(BaseModel):
     )
 
 
+class StatsConfig(BaseModel):
+    """Statistics settings for scores, confidence intervals and variant comparisons."""
+
+    # A misspelled ci_level must not silently become the default.
+    model_config = ConfigDict(extra="forbid")
+
+    ci_level: float = Field(0.95, gt=0.5, lt=1.0, description="Confidence level of intervals")
+    bootstrap_samples: int = Field(2000, ge=100, le=100_000)
+    population_bootstrap_samples: int = Field(
+        1000, ge=100, le=100_000, description="Resamples for population metrics (f1, mae, ...)"
+    )
+    permutation_samples: int = Field(10_000, ge=100, le=1_000_000)
+    seed: int = 0
+    alpha: float = Field(0.05, gt=0.0, lt=0.5)
+    min_effect: float = Field(0.0, ge=0.0, description="Smallest |delta| that can be a verdict")
+    reference_variant: Optional[str] = Field(
+        None, description="Variant others are compared with (default: variants[0])"
+    )
+    low_power_scenarios: int = Field(20, ge=2, description="Below this n, show a low-power note")
+
+
 class AsyncConfig(BaseModel):
     """Async execution configuration (new schema)."""
 
@@ -386,6 +407,9 @@ class EvalConfig(BaseModel):
     )
     tuning: Optional[TuningConfig] = Field(
         None, description="Autotune optimization configuration (required when workflow_type='autotune')"
+    )
+    stats: StatsConfig = Field(
+        default_factory=StatsConfig, description="Statistics settings (CIs, comparisons)"
     )
 
     @model_validator(mode="after")

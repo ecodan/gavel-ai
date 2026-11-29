@@ -299,6 +299,24 @@
             color: #2d6a4f;
         }
 
+        /* Statistics: mean [CI] cells, verdict chips, jump bar */
+        .num { text-align: right; font-variant-numeric: tabular-nums; }
+        .mean { font-weight: 600; font-size: 1.05em; }
+        .ci { display: block; color: #6b7280; font-size: 0.85em; font-variant-numeric: tabular-nums; }
+        .scroll { overflow-x: auto; }
+        .note { color: #6b7280; font-size: 0.85em; margin: -8px 0 12px 0; }
+        .chip { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 0.85em; font-weight: 600; white-space: nowrap; }
+        .chip.improved { color: #2d6a4f; background: #d8f3dc; }
+        .chip.regressed { color: #9d0208; background: #ffe5e5; }
+        .chip.neutral { color: #555; background: #eef0f2; }
+        .chip.insufficient { color: #7a5b00; background: #fff4d6; }
+        .jump { padding: 6px 16px; background: #eef7f0; font-size: 0.85em; border-bottom: 1px solid #d8f3dc; }
+        .jump a { color: #1b4332; margin-right: 14px; text-decoration: none; }
+        .jump a:hover { text-decoration: underline; }
+        details.more-trials { margin-top: 4px; font-size: 11px; color: #555; }
+        details.more-trials summary { cursor: pointer; color: #40916c; }
+        .trial-row { margin: 2px 0; font-variant-numeric: tabular-nums; }
+
         footer {
             padding: 12px;
             text-align: center;
@@ -334,14 +352,14 @@
 
 <body>
 {# Summary tables are macros so the per-subject and flat branches share one definition #}
-{% macro llm_summary_table(summary_metrics, skipped_counts) %}
+{% macro llm_summary_table(summary_metrics, skipped_counts, stat_cells, variant_errors, trials, ci_percent) %}
 {% if summary_metrics %}
 {% set judge_ids = [] %}
 {% for metrics in summary_metrics.values() %}
 {% for metric in metrics.keys() %}{% if metric not in judge_ids %}{% set _ = judge_ids.append(metric) %}{% endif %}{% endfor %}
 {% endfor %}
-<h4>LLM Judges</h4>
-<table class="summary-score-table">
+<h4>LLM &amp; Scorer Judges</h4>
+<div class="scroll"><table class="summary-score-table">
     <thead>
         <tr>
             <th>Variant</th>
@@ -357,20 +375,25 @@
             <td><strong>{{ variant }}</strong></td>
             {% for metric in judge_ids %}
             {% set skip = (skipped_counts.get(variant, {}) or {}).get(metric, 0) if skipped_counts is defined else 0 %}
-            <td>{% if metric in metrics %}{{ "%.2f"|format(metrics[metric]) }}{% else %}<span class="na-note">&mdash;</span>{% endif %}{% if skip > 0 %}<span class="skip-note">({{ skip }} skipped)</span>{% endif %}</td>
+            {% set cell = (stat_cells.get(variant, {}) or {}).get(metric) if stat_cells else none %}
+            <td>{% if cell and cell.mean is not none %}<span class="mean">{{ "%.2f"|format(cell.mean) }}</span><span class="ci">{% if cell.ci_low is not none %}[{{ "%.2f"|format(cell.ci_low) }}, {{ "%.2f"|format(cell.ci_high) }}] · {% endif %}n {{ cell.n }}{% if skip > 0 %} <span class="skip-note">({{ skip }} skipped)</span>{% endif %}</span>{% else %}{% if metric in metrics %}{{ "%.2f"|format(metrics[metric]) }}{% else %}<span class="na-note">&mdash;</span>{% endif %}{% if skip > 0 %}<span class="skip-note">({{ skip }} skipped)</span>{% endif %}{% endif %}</td>
             {% endfor %}
             <td><strong>{{ "%.2f"|format(metrics.values()|sum / metrics.values()|length) if metrics.values()|length > 0 else '0.00' }}</strong></td>
         </tr>
         {% endfor %}
     </tbody>
-</table>
+</table></div>
+{% if stat_cells %}
+<p class="note">Mean of per-scenario means{% if trials > 1 %} across {{ trials }} trials{% endif %}; {{ ci_percent }}% cluster-bootstrap CI over scenarios.
+{% for e in variant_errors %} {{ e.variant }}: {{ e.n_errors }} of {{ e.n_records }} records errored ({{ e.percent }}%) and are excluded from scores.{% endfor %}</p>
+{% endif %}
 {% endif %}
 {% endmacro %}
 
-{% macro deterministic_summary_table(deterministic_results) %}
+{% macro deterministic_summary_table(deterministic_results, det_stat_cells) %}
 {% if deterministic_results %}
 <h4>Deterministic Metrics</h4>
-<table>
+<div class="scroll"><table>
     <thead>
         <tr>
             <th>Variant</th>
@@ -386,13 +409,15 @@
             <td>{{ result.metric_name }}</td>
             <td>{{ result.judge_type }}</td>
             <td>{% if result.population_score is none %}<em class="na-note">N/A</em>
-                {% else %}{{ "%.4f"|format(result.population_score) }}{% endif %}
+                {% else %}<span class="mean">{{ "%.4f"|format(result.population_score) }}</span>
+                {% set dcell = (det_stat_cells.get(result.variant_id or "", {}) or {}).get(result.metric_name) if det_stat_cells else none %}
+                {% if dcell and dcell.ci_low is not none %}<span class="ci">[{{ "%.2f"|format(dcell.ci_low) }}, {{ "%.2f"|format(dcell.ci_high) }}] · n {{ dcell.n }}</span>{% endif %}{% endif %}
                 {% set skipped = result.samples|selectattr("skip_reason")|list|length %}
                 {% if skipped > 0 %}<span class="skip-note">({{ skipped }} skipped)</span>{% endif %}</td>
         </tr>
         {% endfor %}
     </tbody>
-</table>
+</table></div>
 {% endif %}
 {% endmacro %}
 
@@ -407,9 +432,15 @@
                     <span class="time-value">{{ "%.2fs"|format(total_execution_time_s) }}</span>
                 </span>
                 {% endif %}
+                {% if trials > 1 %}<span><strong>trials:</strong> {{ trials }}</span>{% endif %}
                 <span><strong>Generated:</strong> {{ generated_at.strftime('%Y-%m-%d %H:%M:%S') }}</span>
             </div>
         </header>
+        {% if comparison_rows %}
+        <nav class="jump" aria-label="Sections">
+            <a href="#summary">Summary</a><a href="#comparison">Variant comparison</a>{% if performance_metrics %}<a href="#performance">Performance</a>{% endif %}<a href="#scenarios">Details</a>{% if deterministic_results %}<a href="#deterministic-judges">Deterministic</a>{% endif %}
+        </nav>
+        {% endif %}
 
         <div class="content">
 
@@ -423,15 +454,47 @@
                         {% if input_source %}<strong>Input Source:</strong> {{ input_source }} | {% endif %}
                         <strong>Number of Scenarios:</strong> {{ scenario_count }}
                     </div>
-                    {{ llm_summary_table(summary_metrics, skipped_counts) }}
-                    {{ deterministic_summary_table(deterministic_results) }}
+                    {{ llm_summary_table(summary_metrics, skipped_counts, stat_cells, variant_errors, trials, ci_percent) }}
+                    {{ deterministic_summary_table(deterministic_results, det_stat_cells) }}
                     {% else %}
                     {# Fallback: no subject names — render the tables once #}
-                    {{ llm_summary_table(summary_metrics, skipped_counts) }}
-                    {{ deterministic_summary_table(deterministic_results) }}
+                    {{ llm_summary_table(summary_metrics, skipped_counts, stat_cells, variant_errors, trials, ci_percent) }}
+                    {{ deterministic_summary_table(deterministic_results, det_stat_cells) }}
                     {% endfor %}
                 {% endif %}
             </section>
+
+            {% if comparison_rows %}
+            <!-- Variant comparison -->
+            <section id="comparison">
+                <h2>Variant comparison</h2>
+                <div class="xut-subheader">Each variant against the reference <strong>{{ reference_variant }}</strong>, paired by scenario. p-values are Holm-adjusted across judges within each comparison; direction-aware (lower is better for error metrics).</div>
+                <div class="scroll"><table>
+                    <thead>
+                        <tr>
+                            <th scope="col">Variant</th>
+                            <th scope="col">Judge</th>
+                            <th scope="col" class="num">&Delta; vs {{ reference_variant }}</th>
+                            <th scope="col" class="num">&Delta; {{ ci_percent }}% CI</th>
+                            <th scope="col" class="num">p (adj)</th>
+                            <th scope="col">Verdict</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in comparison_rows %}
+                        <tr>
+                            <td>{{ row.variant }}</td>
+                            <td>{{ row.judge }}</td>
+                            <td class="num">{{ row.delta }}</td>
+                            <td class="num">{{ row.ci }}</td>
+                            <td class="num">{{ row.p_adjusted }}</td>
+                            <td><span class="chip {{ row.chip_class }}">{{ row.chip_text }}</span></td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table></div>
+            </section>
+            {% endif %}
 
             <!-- Performance Summary -->
             {% if performance_metrics %}
@@ -532,6 +595,17 @@
                                     {% endfor %}
                                     {% else %}
                                     <div class="no-data">No scoring data</div>
+                                    {% endif %}
+                                    {% set others = (other_trials.get(scenario.scenario_id, {}) or {}).get(variant_id) if other_trials else none %}
+                                    {% if others %}
+                                    <details class="more-trials">
+                                        <summary>{{ others|length }} more trial{{ "" if others|length == 1 else "s" }}</summary>
+                                        {% for t in others %}
+                                        <div class="trial-row">trial {{ t.trial + 1 }}:
+                                            {% for j in t.judgments %}{{ j.judge_id }} {% if j.error is none %}{{ "%.2f"|format(j.score) }}{% else %}error{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}
+                                        </div>
+                                        {% endfor %}
+                                    </details>
                                     {% endif %}
                                 </td>
                                 {% endfor %}

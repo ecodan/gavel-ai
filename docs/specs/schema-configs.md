@@ -25,6 +25,7 @@ Root evaluation configuration. Located at `config/eval_config.json` within the e
 | `async` | `AsyncConfig \| null` | `null` | Async worker pool settings |
 | `conversational` | `ConversationalConfig \| null` | `null` | Required when `workflow_type = "conversational"` |
 | `tuning` | `TuningConfig \| null` | `null` | Required when `workflow_type = "autotune"` — see below |
+| `stats` | `StatsConfig` | all defaults | Statistics settings (confidence intervals, comparisons) — see below |
 
 ### TestSubject
 
@@ -78,6 +79,28 @@ These fail the run with a `ConfigError` before any model call:
 
 - `variants` must not list the same entry twice (variant keys identify records).
 - Judge ids must be unique across every `test_subjects[].judges[]` entry. A judge's id is its `name`; for an external judge (`protocol` set) it is `system_id` or, if absent, `name`.
+
+### StatsConfig
+
+Settings for `run_stats.json`, the report's `mean [CI] · n` cells and the variant comparison. Unknown keys are rejected (a misspelled `ci_level` must not silently fall back to the default).
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `ci_level` | `float` | `0.95` | Confidence level of intervals, in (0.5, 1) |
+| `bootstrap_samples` | `integer` | `2000` | Bootstrap resamples for per-record judges, 100-100000 |
+| `population_bootstrap_samples` | `integer` | `1000` | Resamples for population metrics (f1, MAE, ...) and their comparisons, 100-100000. Each resample recomputes the metric, so this is smaller |
+| `permutation_samples` | `integer` | `10000` | Sign-flip permutations per comparison (exact enumeration when 12 or fewer paired scenarios), 100-1000000 |
+| `seed` | `integer` | `0` | Base seed; every cell derives its own stream, so results do not depend on computation order |
+| `alpha` | `float` | `0.05` | Significance level of verdicts, in (0, 0.5) |
+| `min_effect` | `float` | `0.0` | Smallest absolute delta that can be called `improved` / `regressed` |
+| `reference_variant` | `string \| null` | `variants[0]` | Variant every other variant is compared with. Must be one of `variants` (validation fails otherwise) |
+| `low_power_scenarios` | `integer` | `20` | Below this many scenarios, `run` and `analyze` print a low-power note |
+
+```json
+"stats": {"ci_level": 0.9, "reference_variant": "sonnet", "min_effect": 0.02}
+```
+
+Method: scenarios are the resampling unit (a scenario's score is the mean over its non-errored trials); intervals are percentile bootstraps; p-values come from a paired sign-flip permutation test and are Holm-adjusted across judges within one variant pair. See [schema-outputs.md](schema-outputs.md#run_statsjson).
 
 ### AsyncConfig
 
