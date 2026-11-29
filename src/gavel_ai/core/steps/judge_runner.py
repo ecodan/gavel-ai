@@ -23,8 +23,8 @@ from typing import Any, Dict, List, Optional, Tuple, cast
 
 from gavel_ai.core.contexts import RunContext
 from gavel_ai.core.exceptions import ConfigError, RunPolicyError
-from gavel_ai.core.judge_specs import build_judge_specs
 from gavel_ai.core.issue_classifier import ExternalOutcome, classify_external_outcome
+from gavel_ai.core.judge_specs import build_judge_specs
 from gavel_ai.core.steps.base import Step, StepPhase
 from gavel_ai.judges._preflight import (  # noqa: F401  (re-exported for existing callers)
     resolve_scenario_field as _resolve_scenario_field,

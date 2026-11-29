@@ -22,12 +22,12 @@ from typing import Any, Dict, List, Optional, Tuple
 import gavel_ai
 from gavel_ai.core.contexts import RunContext
 from gavel_ai.core.exceptions import ConfigError
+from gavel_ai.core.judge_specs import write_judge_specs
 from gavel_ai.core.steps.base import (
     DEFAULT_EVAL_ROOT,
     Step,
     StepPhase,
 )
-from gavel_ai.core.judge_specs import write_judge_specs
 from gavel_ai.models.runtime import (
     DeterministicRunResult,
     JudgedRecord,
@@ -38,7 +38,6 @@ from gavel_ai.reporters.oneshot_reporter import OneShotReporter
 from gavel_ai.reporters.report_input import ReportInput, build_report_input
 from gavel_ai.storage.utils import atomic_write_text, compute_config_hash
 from gavel_ai.telemetry import get_metadata_collector
-
 
 # Backwards-compatible name: the reporter input used to be assembled as ``RunData``.
 RunData = ReportInput

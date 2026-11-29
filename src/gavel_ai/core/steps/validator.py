@@ -131,7 +131,7 @@ class ValidatorStep(Step):
         if not locations:
             return
         prepared = prepare_judge_configs(context, run_preflight=False)
-        for location, cfg in zip(locations, prepared.configs):
+        for location, cfg in zip(locations, prepared.configs, strict=True):
             if cfg.protocol in ("http", "script"):
                 continue
             if JudgeRegistry._registry.get(cfg.type) is None:
@@ -152,7 +152,7 @@ class ValidatorStep(Step):
                     f"{location} ('{cfg.name}', type '{cfg.type}'): {e}",
                     "Fix the judge configuration or the scenarios it refers to",
                 )
-        for location, cfg in zip(locations, prepared.resolved):
+        for location, cfg in zip(locations, prepared.resolved, strict=True):
             varying = find_varying_placeholders(cfg, scenarios)
             if varying:
                 detail = "; ".join(f"{{{{{k}}}}} in {', '.join(w)}" for k, w in varying.items())

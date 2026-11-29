@@ -137,7 +137,7 @@ def build_judge_specs(prepared: "PreparedJudges", eval_dir: Path) -> List[JudgeS
     """Build specs from the judge configurations a run actually scored with."""
     return [
         _spec_for(cfg, resolved, eval_dir)
-        for cfg, resolved in zip(prepared.configs, prepared.resolved)
+        for cfg, resolved in zip(prepared.configs, prepared.resolved, strict=True)
     ]
 
 

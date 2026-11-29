@@ -399,7 +399,9 @@ class ScenarioProcessorStep(Step):
                     f"Use 'prompt_input', 'external_http', or 'external_script'"
                 )
 
-            def _spool_for(trial: int) -> Callable[[Input, ProcessorResult], None]:
+            def _spool_for(
+                trial: int, variant: str = variant, model_version: Optional[str] = model_version
+            ) -> Callable[[Input, ProcessorResult], None]:
                 """Build the on_result callback that stamps ``trial`` on every record."""
 
                 def _spool_result(input_item: Input, result: ProcessorResult) -> None:
