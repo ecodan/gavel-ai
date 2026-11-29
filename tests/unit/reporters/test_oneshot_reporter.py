@@ -406,3 +406,51 @@ def test_trials_summary_uses_all_records_detail_uses_trial_zero(reporter_config)
     variant = ctx["scenarios"][0]["variants"]["v1"]
     assert variant["output"] == "first"
     assert ctx["performance_metrics"]["v1"]["total_time"] == pytest.approx(3.0)
+
+
+def _classifier_html_run(n_labels: int) -> Any:
+    from gavel_ai.judges.deterministic_metric import ClassifierMetric
+    from gavel_ai.models.config import JudgeConfig
+    from gavel_ai.models.runtime import Scenario
+    import json
+
+    metric = ClassifierMetric(
+        JudgeConfig(
+            name="intent",
+            type="classifier",
+            config={"prediction_field": "label", "actual_field": "gold"},
+        )
+    )
+    labels = [f"lab{i:02d}" for i in range(n_labels)]
+    for i, gold in enumerate(labels):
+        pred = gold if i % 3 else labels[(i + 1) % n_labels]
+        metric.evaluate_sample(
+            f"s{i}", json.dumps({"label": pred}), Scenario(id=f"s{i}", input={"gold": gold})
+        )
+    run = MockRun()
+    run.raw_results = []
+    result = metric.compute()
+    result.variant_id = "v1"
+    run.deterministic_metrics = {"v1": {"intent": result}}
+    return run
+
+
+@pytest.mark.asyncio
+async def test_classifier_details_partial_small(reporter_config):
+    from gavel_ai.reporters.oneshot_reporter import OneShotReporter
+
+    html = await OneShotReporter(reporter_config).generate(_classifier_html_run(4), "oneshot.html")
+    assert "<details>" in html
+    assert "Per-class &amp; confusion matrix (4 labels)" in html
+    assert "Confusion matrix (rows = actual" in html
+    assert "top 10 confusions" not in html
+
+
+@pytest.mark.asyncio
+async def test_classifier_details_partial_many_labels(reporter_config):
+    from gavel_ai.reporters.oneshot_reporter import OneShotReporter
+
+    html = await OneShotReporter(reporter_config).generate(_classifier_html_run(25), "oneshot.html")
+    assert "Per-class &amp; confusion matrix (25 labels)" in html
+    assert "top 10 confusions" in html
+    assert "Confusion matrix (rows = actual" not in html

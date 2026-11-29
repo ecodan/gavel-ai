@@ -125,11 +125,11 @@ def _spec_for(cfg: JudgeConfig, resolved: JudgeConfig, eval_dir: Optional[Path])
     )
     if deterministic:
         raw: Dict[str, Any] = cfg.config or {}
-        metric: str = str(raw.get("report_metric", "accuracy"))
+        default_metric: str = str(getattr(judge_class, "default_report_metric", "accuracy"))
+        metric: str = str(raw.get("report_metric", default_metric))
         spec.report_metric = metric
         spec.higher_is_better = METRIC_DIRECTION.get(metric, True)
-        if metric == "fbeta":
-            spec.metric_params["beta"] = float(raw.get("beta", 1.0))
+        spec.metric_params.update(judge_class.metric_params_from(raw))  # type: ignore[union-attr]
     return spec
 
 

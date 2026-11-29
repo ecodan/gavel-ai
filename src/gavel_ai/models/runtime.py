@@ -541,6 +541,21 @@ class PerSampleDeterministicResult(BaseModel):
     skip_reason: Optional[str] = Field(None, description="Reason sample was skipped, or None if included")
 
 
+class ClassifierDetails(BaseModel):
+    """Per-class breakdown of a classifier metric (labels are normalized)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    labels: List[str] = Field(default_factory=list, description="Sorted normalized labels")
+    per_class: Dict[str, Dict[str, float]] = Field(
+        default_factory=dict, description="label -> {precision, recall, f1, support}"
+    )
+    confusion_matrix: List[List[int]] = Field(
+        default_factory=list, description="rows = actual, columns = predicted, in `labels` order"
+    )
+    average: Literal["weighted", "macro", "micro"] = "weighted"
+
+
 class DeterministicRunResult(BaseModel):
     """Aggregated result from running a deterministic metric over all samples."""
 
@@ -553,8 +568,8 @@ class DeterministicRunResult(BaseModel):
     samples: List[PerSampleDeterministicResult] = Field(default_factory=list)
     variant_id: Optional[str] = Field(None, description="Variant the metric was computed for")
     higher_is_better: bool = Field(True, description="Direction of the metric (from METRIC_DIRECTION)")
-    details: Optional[Any] = Field(
-        None, description="Per-class details; typed as ClassifierDetails by the ml-metrics partition"
+    details: Optional[ClassifierDetails] = Field(
+        None, description="Per-class details (classifier metrics only)"
     )
 
 

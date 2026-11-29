@@ -373,8 +373,13 @@ Missing sections are silently ignored. Parsed values are merged into the judge c
 |-------|------|---------|-------------|
 | `prediction_field` | `string` | `"prediction"` | Dot-notation path in JSON processor output |
 | `actual_field` | `string` | `"actual"` | Dot-notation path in scenario (input dict or scenario fields) |
-| `report_metric` | `string` | `"accuracy"` | scikit-learn metric: `"accuracy"`, `"f1"`, `"fbeta"` |
+| `report_metric` | `string` | `"accuracy"` | `accuracy`, `f1`, `fbeta`, `precision`, `recall`, `balanced_accuracy`, `mcc`, `cohen_kappa`, `roc_auc`, `log_loss`, `brier` |
+| `average` | `string` | `"weighted"` | `weighted`, `macro` or `micro`; applies to `f1`, `fbeta`, `precision`, `recall` |
 | `beta` | `float` | `1.0` | Beta for fbeta; required when `report_metric = "fbeta"` |
+| `probability_field` | `string` | none | Dot path to the predicted probability in the output: a scalar in [0, 1] (probability of `positive_label`) or an object `{label: probability}` (multiclass, one-vs-rest). Required by `roc_auc`, `log_loss`, `brier`; samples with a missing or invalid probability are skipped (`skip_reason` contains `probability`) |
+| `positive_label` | `string` | none | Positive class for scalar probabilities (compared after `strip().lower()`) |
+
+Labels are normalized (`strip().lower()`) before scoring. Direction: `log_loss` and `brier` are lower-is-better; every other classifier metric is higher-is-better. `average`, `beta` (fbeta only) and `positive_label` are recorded in `judge_specs.json` `metric_params`.
 
 ### RegressionMetric config
 
@@ -382,4 +387,4 @@ Missing sections are silently ignored. Parsed values are merged into the judge c
 |-------|------|---------|-------------|
 | `prediction_field` | `string` | `"prediction"` | Dot-notation path in JSON processor output |
 | `actual_field` | `string` | `"actual"` | Dot-notation path in scenario |
-| `report_metric` | `string` | `"accuracy"` | scikit-learn metric: `"mean_absolute_error"`, `"mean_squared_error"`, `"r2_score"` |
+| `report_metric` | `string` | `"mean_absolute_error"` | `mean_absolute_error`, `mean_squared_error`, `root_mean_squared_error`, `median_absolute_error`, `mean_absolute_percentage_error`, `max_error` (all lower-is-better), `r2_score` (higher-is-better) |
