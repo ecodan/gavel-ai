@@ -52,7 +52,9 @@ class TestProviderFactory:
         assert call_args[0][0] == "anthropic:claude-3-5-sonnet-latest"
         assert "provider_factory" in call_args[1]
         # Verify Agent was created with the model from infer_model and output_type=str
-        MockAgent.assert_called_once_with(model=mock_model, output_type=str)
+        MockAgent.assert_called_once_with(
+            model=mock_model, output_type=str, model_settings={"temperature": 0.7, "max_tokens": 4096}
+        )
 
     @patch("gavel_ai.providers.factory.models.infer_model")
     @patch("gavel_ai.providers.factory.Agent")
@@ -82,7 +84,9 @@ class TestProviderFactory:
         assert call_args[0][0] == "openai:gpt-4"
         assert "provider_factory" in call_args[1]
         # Verify Agent was created with the model from infer_model and output_type=str
-        MockAgent.assert_called_once_with(model=mock_model, output_type=str)
+        MockAgent.assert_called_once_with(
+            model=mock_model, output_type=str, model_settings={"temperature": 0.7, "max_tokens": 2000}
+        )
 
     def test_create_agent_with_unsupported_provider_raises_error(self):
         """Test unsupported provider raises clear error."""
@@ -129,7 +133,9 @@ class TestProviderFactory:
 
         assert agent is not None
         # Verify Agent was created with custom output_type
-        MockAgent.assert_called_once_with(model=mock_model, output_type=CustomOutput)
+        MockAgent.assert_called_once_with(
+            model=mock_model, output_type=CustomOutput, model_settings={"temperature": 0.7}
+        )
 
 
 class TestProviderExecution:

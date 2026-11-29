@@ -358,6 +358,8 @@ It **raises only on unexpected internal errors**. Gate failures, missing baselin
 
 **Spike (first P1 task):** the installed pydantic-ai is 1.39.0 and its `ModelSettings` keys are `max_tokens`, `temperature`, `top_p`, `timeout`, `parallel_tool_calls`, `seed`, `presence_penalty`, `frequency_penalty`, `logit_bias`, `stop_sequences`, `extra_headers`, `extra_body` (checked during review), so every key in `SUPPORTED_MODEL_SETTINGS` exists. Still to confirm: that unsupported-by-provider keys (e.g. `seed` on Anthropic) are ignored rather than raising. If a provider raises, filter per provider.
 
+**Spike result (P1, task 1):** the installed pydantic-ai 1.39.0 provider models read settings with `model_settings.get(key, default)` (checked in `models/anthropic.py`, `openai.py` which also backs Ollama, and `google.py`). Keys a provider does not read (`seed`, `presence_penalty`, `frequency_penalty` on Anthropic; `top_p` etc. where unused) are silently ignored and never raise. `max_tokens` maps to `max_completion_tokens` on OpenAI-compatible models (Ollama included). **Decision: no per-provider filtering.** `to_model_settings` only drops keys outside `SUPPORTED_MODEL_SETTINGS`.
+
 **Affects:** `providers/factory.py`, `scenario_processor.py` (agent override merge), release notes.
 
 ---

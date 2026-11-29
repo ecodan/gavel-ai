@@ -317,7 +317,14 @@ class ScenarioProcessorStep(Step):
                     raise ConfigError(
                         f"Agent '{variant}' model_id '{model_id}' not found in _models"
                     )
-                model_data = models[model_id]
+                # Agent-level model_parameters override the referenced model's
+                model_data = {
+                    **models[model_id],
+                    "model_parameters": {
+                        **(models[model_id].get("model_parameters") or {}),
+                        **(agent.get("model_parameters") or {}),
+                    },
+                }
                 test_subject = agent.get("prompt") or test_subject_config.prompt_name or "unknown"
             else:
                 raise ConfigError(f"Variant '{variant}' not found in _models or agents")
