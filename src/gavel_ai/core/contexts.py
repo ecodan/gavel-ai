@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from gavel_ai.core.adapters.backends import LocalStorageBackend
 from gavel_ai.core.adapters.data_sources import (
@@ -28,6 +28,9 @@ from gavel_ai.core.adapters.data_sources import (
 from gavel_ai.core.exceptions import ConfigError, ResourceNotFoundError
 from gavel_ai.models import ConversationResult, EvalConfig, OutputRecord, Scenario
 from gavel_ai.models.runtime import JudgedRecord
+
+if TYPE_CHECKING:
+    from gavel_ai.core.judge_specs import JudgeSpec
 from gavel_ai.telemetry.metadata import RunMetadataSchema, TelemetrySpan
 
 
@@ -111,7 +114,7 @@ class RunContext(ABC):
     # variant -> metric -> DeterministicRunResult; set by JudgeRunnerStep
     deterministic_metrics: Dict[str, Dict[str, Any]]
     # JudgeSpec list describing the judges that scored this run; set by JudgeRunnerStep
-    judge_specs: List[Any]
+    judge_specs: List["JudgeSpec"]
 
     @property
     @abstractmethod
@@ -471,7 +474,7 @@ class LocalRunContext(RunContext):
         self.evaluation_results: Optional[List[Dict[str, Any]]] = None
         self.external_judged_records: List[JudgedRecord] = []
         self.deterministic_metrics: Dict[str, Dict[str, Any]] = {}
-        self.judge_specs: List[Any] = []
+        self.judge_specs: List["JudgeSpec"] = []
         self.test_subject: Optional[str] = None
         self.model_variant: Optional[str] = None
 
@@ -795,7 +798,7 @@ class IterationRunContext:
     evaluation_results_data: List[JudgedRecord] = field(default_factory=list)
     external_judged_records: List[JudgedRecord] = field(default_factory=list)
     deterministic_metrics: Dict[str, Dict[str, Any]] = field(default_factory=dict)
-    judge_specs: List[Any] = field(default_factory=list)
+    judge_specs: List["JudgeSpec"] = field(default_factory=list)
     test_subject: Optional[str] = None
     model_variant: Optional[str] = None
 

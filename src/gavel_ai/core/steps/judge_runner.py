@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple, cast
 
 from gavel_ai.core.contexts import RunContext
 from gavel_ai.core.exceptions import ConfigError, RunPolicyError
+from gavel_ai.core.judge_specs import build_judge_specs
 from gavel_ai.core.issue_classifier import ExternalOutcome, classify_external_outcome
 from gavel_ai.core.steps.base import Step, StepPhase
 from gavel_ai.judges._preflight import (  # noqa: F401  (re-exported for existing callers)
@@ -631,9 +632,11 @@ class JudgeRunnerStep(Step):
             self.logger.info("No judges configured - skipping judging")
             context.evaluation_results = []
             context.deterministic_metrics = {}
+            context.judge_specs = []
             return
 
         prepared: PreparedJudges = prepare_judge_configs(context)
+        context.judge_specs = build_judge_specs(prepared, context.eval_context.eval_dir)
         external_configs = prepared.external
         llm_configs = prepared.per_record
         det_configs = prepared.deterministic
