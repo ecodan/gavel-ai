@@ -59,6 +59,12 @@ def _make_output_record(scenario_id: str, variant_id: str, output: str = "output
     )
 
 
+def _read_judged(run_dir: Path) -> list:
+    """Entries of results_judged.jsonl as written by the step."""
+    path = run_dir / "results_judged.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
 def _make_mock_context(
     tmp_path: Path,
     processor_results=None,
@@ -191,8 +197,9 @@ class TestReportRunnerStep:
 
         await step.execute(mock_context)
 
-        mock_context.results_judged.append.assert_called_once()
-        written_entry = mock_context.results_judged.append.call_args[0][0]
+        written = _read_judged(tmp_path)
+        assert len(written) == 1
+        written_entry = written[0]
         assert written_entry["scenario_id"] == "s1"
         assert written_entry["variant_id"] == "v1"
         assert written_entry["processor_output"] == "my output"
@@ -240,8 +247,8 @@ class TestReportRunnerStep:
 
         await step.execute(mock_context)
 
-        assert mock_context.results_judged.append.call_count == 4
-        written = [call[0][0] for call in mock_context.results_judged.append.call_args_list]
+        written = _read_judged(tmp_path)
+        assert len(written) == 4
 
         # Build a quick lookup for assertions
         by_key = {(e["scenario_id"], e["variant_id"]): e for e in written}
@@ -296,6 +303,8 @@ class TestReportRunnerStep:
         assert manifest["config_hash"] == "hash123"
         assert manifest["scenario_count"] == 1
         assert manifest["judge_count"] == 1
+        assert manifest["trials"] == 1
+        assert "gavel_version" in manifest
         assert manifest["status"] == "completed"
 
     @pytest.mark.asyncio

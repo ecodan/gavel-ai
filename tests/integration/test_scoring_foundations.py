@@ -1,12 +1,20 @@
 """Integration tests for the scoring-foundations partition (trustworthy-scores P1)."""
 
+import asyncio
+import json
 import logging
-from typing import Any, Dict
+import sys
+from pathlib import Path
+from typing import Any, Dict, List
 
 import pytest
+from typer.testing import CliRunner
 
+import gavel_ai
+from gavel_ai.cli.commands.oneshot import app as oneshot_app
 from gavel_ai.core.steps.judge_runner import JudgeRunnerStep
 from gavel_ai.core.steps.scenario_processor import ScenarioProcessorStep
+from gavel_ai.core.workflows.oneshot import OneShotWorkflow
 
 LOGGER = logging.getLogger("test")
 
@@ -97,3 +105,94 @@ async def test_deterministic_metrics_are_per_variant(eval_builder: Any, fake_llm
     assert det["b"]["acc"].population_score == 0.0 and det["b"]["acc"].variant_id == "b"
     assert {s.trial for s in det["a"]["acc"].samples} == {0, 1}
     assert len(det["a"]["acc"].samples) == 8
+
+
+# ---------------------------------------------------------------------------
+# Persistence: external judges, idempotent re-judge, manifest, specs
+# ---------------------------------------------------------------------------
+
+JUDGE_SCRIPT = Path(__file__).parent.parent / "fixtures" / "scripts" / "judge_success.py"
+
+
+def _ext_judge() -> Dict[str, Any]:
+    return {"name": "ext", "type": "external", "protocol": "script", "system_id": "ext-judge",
+            "config": {"command": [sys.executable, str(JUDGE_SCRIPT)]}}
+
+
+def _classifier_judge() -> Dict[str, Any]:
+    return {"name": "acc", "type": "classifier",
+            "config": {"prediction_field": "label", "actual_field": "gold",
+                       "report_metric": "accuracy"}}
+
+
+def _two_variant_eval(eval_builder: Any, trials: int = 3) -> Any:
+    scenarios = [{"id": f"s{i}", "input": {"text": f"t{i}", "gold": "yes"},
+                  "expected_behavior": "e"} for i in range(4)]
+    return eval_builder(
+        models={"m": dict(BASE_MODEL)},
+        agents={"a": {"model_id": "m", "prompt": "default:v1"},
+                "b": {"model_id": "m", "prompt": "default:v1"}},
+        variants=["a", "b"],
+        judges=[_ext_judge(), _classifier_judge()],
+        scenarios=scenarios,
+        execution={"trials": trials},
+    )
+
+
+def _read_jsonl(path: Path) -> List[Dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+@pytest.mark.integration
+async def test_run_persists_every_judge_kind(eval_builder: Any, fake_llm: Any) -> None:
+    fixture = _two_variant_eval(eval_builder)
+    run_ctx = await OneShotWorkflow(fixture.eval_context(), LOGGER).execute()
+    run_dir = run_ctx.run_dir
+
+    raw = _read_jsonl(run_dir / "results_raw.jsonl")
+    judged = _read_jsonl(run_dir / "results_judged.jsonl")
+    assert len(raw) == len(judged) == 24
+    assert {e["trial"] for e in judged} == {0, 1, 2}
+    for entry in judged:
+        assert [j["judge_id"] for j in entry["judges"]] == ["ext-judge"]
+        assert entry["judges"][0]["score"] == 0.8
+
+    det = json.loads((run_dir / "results_deterministic.json").read_text())
+    assert {r["variant_id"] for r in det["results"]} == {"a", "b"}
+    specs = json.loads((run_dir / "judge_specs.json").read_text())
+    by_id = {j["judge_id"]: j for j in specs["judges"]}
+    assert by_id["ext-judge"]["kind"] == "external"
+    assert by_id["acc"]["kind"] == "deterministic"
+
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    assert manifest["trials"] == 3
+    assert manifest["scenario_count"] == 4
+    assert manifest["gavel_version"] == gavel_ai.__version__
+
+
+@pytest.mark.integration
+def test_rejudge_is_idempotent_and_keeps_milestone(eval_builder: Any, fake_llm: Any) -> None:
+    fixture = _two_variant_eval(eval_builder, trials=2)
+    run_ctx = asyncio.run(OneShotWorkflow(fixture.eval_context(), LOGGER).execute())
+    run_dir = run_ctx.run_dir
+    run_id = run_ctx.run_id
+    root = str(fixture.root)
+
+    runner = CliRunner()
+    result = runner.invoke(
+        oneshot_app, ["milestone", "--run", run_id, "--eval", fixture.name,
+                      "--comment", "keep", "--eval-root", root]
+    )
+    assert result.exit_code == 0, result.output
+    for _ in range(2):
+        result = runner.invoke(
+            oneshot_app, ["judge", "--run", run_id, "--eval", fixture.name, "--eval-root", root]
+        )
+        assert result.exit_code == 0, result.output
+
+    judged = _read_jsonl(run_dir / "results_judged.jsonl")
+    assert len(judged) == 16
+    assert len({(e["scenario_id"], e["variant_id"], e["trial"]) for e in judged}) == 16
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    assert manifest["is_milestone"] is True and manifest["milestone_comment"] == "keep"
+    assert (run_dir / "judge_specs.json").exists()
