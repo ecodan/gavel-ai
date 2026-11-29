@@ -176,6 +176,55 @@ class StatsConfig(BaseModel):
     low_power_scenarios: int = Field(20, ge=2, description="Below this n, show a low-power note")
 
 
+GATE_CONDITIONS = ("min_mean", "max_mean", "min_ci_low", "min_pass_rate", "max_regression")
+
+
+class GateRule(BaseModel):
+    """One CI gate: exactly one condition on a judge (and optionally one variant)."""
+
+    # A misspelled condition (min_mena) must fail loudly rather than silently disable a gate.
+    model_config = ConfigDict(extra="forbid")
+
+    judge: str = Field(..., description='Judge id; "*" is allowed only with max_regression')
+    variant: Optional[str] = Field(None, description="Variant key (default: every variant)")
+    min_mean: Optional[float] = None
+    max_mean: Optional[float] = None
+    min_ci_low: Optional[float] = None
+    min_pass_rate: Optional[float] = Field(None, ge=0.0, le=1.0)
+    max_regression: Optional[float] = Field(None, ge=0.0)
+    require_significance: bool = Field(
+        True, description="max_regression fails only when the drop is statistically significant"
+    )
+
+    @model_validator(mode="after")
+    def exactly_one_condition(self) -> "GateRule":
+        """Exactly one condition; ``*`` only with ``max_regression``."""
+        set_conditions: List[str] = [name for name in GATE_CONDITIONS if getattr(self, name) is not None]
+        if len(set_conditions) != 1:
+            raise ValueError(
+                "set exactly one of " + ", ".join(GATE_CONDITIONS)
+                + (f" (got {', '.join(set_conditions)})" if set_conditions else " (got none)")
+            )
+        if self.judge == "*" and set_conditions[0] != "max_regression":
+            raise ValueError('judge "*" is only allowed with max_regression')
+        return self
+
+
+class GatesConfig(BaseModel):
+    """CI gates evaluated after a run; a failing gate makes ``oneshot run`` exit 3."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    baseline: str = Field(
+        "milestone", description='run id, run-directory path, "milestone" or "previous"'
+    )
+    on_missing_baseline: Literal["skip", "fail"] = "skip"
+    max_error_rate: Optional[float] = Field(
+        None, ge=0.0, le=1.0, description="Maximum per-variant system-under-test error rate"
+    )
+    rules: List[GateRule] = Field(default_factory=list)
+
+
 class AsyncConfig(BaseModel):
     """Async execution configuration (new schema)."""
 
@@ -411,6 +460,7 @@ class EvalConfig(BaseModel):
     stats: StatsConfig = Field(
         default_factory=StatsConfig, description="Statistics settings (CIs, comparisons)"
     )
+    gates: Optional[GatesConfig] = Field(None, description="CI gates (exit code 3 on failure)")
 
     @model_validator(mode="after")
     def validate_test_subject_type(self) -> "EvalConfig":

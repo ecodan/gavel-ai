@@ -11,12 +11,15 @@ Validates all configurations before execution:
 Per Tech Spec 3.9: Extracted from run() lines 126-143.
 """
 
+import difflib
+import json
 import logging
 from collections import Counter
 from typing import Any, Dict, List, Optional
 
 from gavel_ai.core.contexts import RunContext
 from gavel_ai.core.exceptions import ConfigError, ValidationError
+from gavel_ai.core.judge_specs import build_judge_specs
 from gavel_ai.core.steps.base import Step, StepPhase, ValidationResult
 from gavel_ai.core.steps.judge_runner import find_varying_placeholders, prepare_judge_configs
 from gavel_ai.judges.judge_registry import JudgeRegistry
@@ -81,6 +84,69 @@ class ValidatorStep(Step):
                 f"duplicate judge ids {dup_judges} across test_subjects",
                 "Give each judge a unique name (external judges use system_id or name)",
             )
+
+    def _warn_unknown_top_level_keys(self, context: RunContext, warnings: List[str]) -> None:
+        """WARN (with a closest-match suggestion) for top-level keys EvalConfig would ignore."""
+        path = context.eval_context.config_dir / "eval_config.json"
+        try:
+            raw: Any = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not isinstance(raw, dict):
+            return
+        known: List[str] = []
+        for name, field in EvalConfig.model_fields.items():
+            known.append(name)
+            if field.alias:
+                known.append(field.alias)
+        for key in raw:
+            if key in known or key.startswith("_") or key == "$schema":
+                continue
+            close: List[str] = difflib.get_close_matches(key, known, n=1, cutoff=0.7)
+            hint: str = f" Did you mean '{close[0]}'?" if close else ""
+            msg = f"eval_config.json: unknown key '{key}' is ignored.{hint}"
+            warnings.append(msg)
+            self.logger.warning(msg)
+
+    def _validate_gates(
+        self,
+        eval_config: EvalConfig,
+        context: RunContext,
+        errors: List[str],
+        warnings: List[str],
+    ) -> None:
+        """Check gate rules against the configured judges and variants (JSON-path messages)."""
+        gates = eval_config.gates
+        if gates is None or not gates.rules:
+            return
+        judge_ids: List[str] = [
+            judge.judge_id for subject in eval_config.test_subjects for judge in (subject.judges or [])
+        ]
+        thresholds: Dict[str, Optional[float]] = {}
+        if any(rule.min_pass_rate is not None for rule in gates.rules):
+            prepared = prepare_judge_configs(context, run_preflight=False)
+            specs = build_judge_specs(prepared, context.eval_context.eval_dir)
+            thresholds = {spec.judge_id: spec.threshold for spec in specs}
+        for i, rule in enumerate(gates.rules):
+            path: str = f"gates.rules[{i}]"
+            if rule.judge != "*" and rule.judge not in judge_ids:
+                self._fail(
+                    context, errors, warnings,
+                    f"{path}.judge: unknown judge '{rule.judge}' (configured: {', '.join(judge_ids) or 'none'})",
+                    "Use the judge's name (external judges: system_id)",
+                )
+            if rule.variant is not None and rule.variant not in eval_config.variants:
+                self._fail(
+                    context, errors, warnings,
+                    f"{path}.variant: '{rule.variant}' is not in variants {list(eval_config.variants)}",
+                    "Use one of the configured variants",
+                )
+            if rule.min_pass_rate is not None and thresholds.get(rule.judge) is None:
+                self._fail(
+                    context, errors, warnings,
+                    f"{path}.min_pass_rate: judge '{rule.judge}' has no effective threshold",
+                    "Set a threshold on the judge, or use min_mean instead",
+                )
 
     def _warn_trials_with_seed(
         self, eval_config: EvalConfig, agents_config: Dict[str, Any], warnings: List[str]
@@ -335,6 +401,10 @@ class ValidatorStep(Step):
 
         # 10. Judges: constructible, registered, scenario data satisfies each preflight
         self._validate_judges(eval_config, context, scenarios, errors, warnings)
+
+        # 11. Gates refer to configured judges/variants; unknown top-level keys are flagged
+        self._validate_gates(eval_config, context, errors, warnings)
+        self._warn_unknown_top_level_keys(context, warnings)
 
         # All validations passed
         context.validation_result = ValidationResult(is_valid=True, errors=[], warnings=warnings)
