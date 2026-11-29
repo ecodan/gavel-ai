@@ -549,7 +549,7 @@ class JudgeRunnerStep(Step):
             if getattr(cfg, "protocol", None) in ("http", "script"):
                 external_configs.append(cfg)
             else:
-                judge_class = JudgeRegistry._registry.get(cfg.type)
+                judge_class = JudgeRegistry.get_class(cfg.type)
                 if judge_class is not None and issubclass(judge_class, DeterministicMetric):
                     det_configs.append(cfg)
                 else:
