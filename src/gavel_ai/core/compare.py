@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from gavel_ai.core.baselines import display_run_id, read_manifest
 from gavel_ai.core.exceptions import ConfigError
 from gavel_ai.core.gates import GateReport
-from gavel_ai.core.judge_specs import JudgeSpec, load_judge_specs
+from gavel_ai.core.judge_specs import JUDGE_SPECS_FILE, JudgeSpec, load_judge_specs
 from gavel_ai.core.run_stats import (
     PairedComparison,
     compare_population_cells,
@@ -237,7 +237,10 @@ def compare_runs(  # noqa: C901
         "baseline": [j for j in base_judges if j not in cand_judges],
         "candidate": [j for j in cand_judges if j not in base_judges],
     }
-    warnings.extend(_judge_change_warnings(judge_ids, base_specs, cand_specs))
+    # Specs derived by fallback (no judge_specs.json) hash differently from resolved ones:
+    # a "judge changed" warning would be spurious, so only compare recorded specs.
+    if (baseline_dir / JUDGE_SPECS_FILE).exists() and (candidate_dir / JUDGE_SPECS_FILE).exists():
+        warnings.extend(_judge_change_warnings(judge_ids, base_specs, cand_specs))
 
     if base_table.trials != cand_table.trials:
         warnings.append(

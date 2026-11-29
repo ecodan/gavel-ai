@@ -15,6 +15,7 @@ Registered as "classifier" and "regression" in JudgeRegistry.
 import json
 import logging
 import math
+import warnings
 from abc import ABC, abstractmethod
 from typing import Any, Callable, ClassVar, Dict, List, Optional, Sequence
 
@@ -218,7 +219,9 @@ def compute_population_metric(
         kwargs["probabilities"] = probabilities
     if report_metric in REGRESSION_METRICS:
         return float(metric_fn([float(v) for v in y_true], [float(v) for v in y_pred], **kwargs))
-    return float(metric_fn(list(y_true), list(y_pred), **kwargs))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # UndefinedMetricWarning on degenerate resamples
+        return float(metric_fn(list(y_true), list(y_pred), **kwargs))
 
 
 def compute_classifier_details(

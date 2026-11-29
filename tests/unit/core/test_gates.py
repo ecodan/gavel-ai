@@ -230,3 +230,40 @@ class TestErrorRate:
 
     def test_pass(self) -> None:
         assert only(evaluate([], stats(errors=1), max_error_rate=0.05)).status == "pass"
+
+
+def test_underpowered_note_when_exact_test_cannot_reach_significance() -> None:
+    comp = comparison(n_paired=5, delta=-0.01, se=0.0, mde=0.0, p_value=0.9)
+    report = evaluate([GateRule(judge="correctness", max_regression=0.02, require_significance=True)],
+                      compare=compare_of(comp))
+    row = only(report)
+    assert row.status == "pass"
+    assert row.note is not None and "underpowered" in row.note and "cannot reach" in row.note
+
+
+def test_underpowered_note_when_bootstrap_se_zero_with_delta() -> None:
+    comp = comparison(n_paired=30, delta=-0.01, se=0.0, mde=0.0, p_value=0.9)
+    row = only(evaluate([GateRule(judge="correctness", max_regression=0.02)], compare=compare_of(comp)))
+    assert row.note is not None and "standard error is 0" in row.note
+
+
+def test_no_underpowered_note_with_adequate_power() -> None:
+    comp = comparison(n_paired=30, delta=-0.01, se=0.004, mde=0.011, p_value=0.9)
+    row = only(evaluate([GateRule(judge="correctness", max_regression=0.02)], compare=compare_of(comp)))
+    assert row.note is None
+
+
+def test_star_rule_skips_candidate_cells_missing_from_baseline() -> None:
+    rs = stats([judge_stats(judge="correctness"), judge_stats(judge="newjudge"),
+                judge_stats(variant="sonnet", judge="correctness")])
+    report = evaluate([GateRule(judge="*", max_regression=0.1)], rs, compare_of(comparison()))
+    skips = [r for r in report.results if r.status == "skip"]
+    assert {(r.variant_id, r.judge_id) for r in skips} == {("haiku", "newjudge"), ("sonnet", "correctness")}
+    assert all(r.reason == "not in baseline" for r in skips)
+    assert report.passed
+
+
+def test_undefined_delta_message_says_undefined() -> None:
+    comp = comparison(delta=None, delta_ci_low=None, delta_ci_high=None, p_value=None)
+    row = only(evaluate([GateRule(judge="correctness", max_regression=0.1)], compare=compare_of(comp)))
+    assert row.status == "fail" and row.reason is not None and "undefined" in row.reason

@@ -8,7 +8,7 @@ paired comparison (the Holm-adjusted value belongs to the family of judges, not 
 single gate).
 """
 
-from typing import TYPE_CHECKING, Dict, List, Literal, Optional, Sequence
+from typing import TYPE_CHECKING, Dict, List, Literal, Optional, Sequence, Set, Tuple
 
 from pydantic import BaseModel
 
@@ -123,11 +123,39 @@ def _absolute(rule: GateRule, variant: str, cell: Optional[JudgeStats]) -> GateR
     )
 
 
+_EXACT_MAX_N = 12  # mirrors stats.paired_permutation_pvalue(exact_max_n=12)
+
+
+def _underpowered_note(rule: GateRule, c: PairedComparison, alpha: float) -> Optional[str]:
+    assert rule.max_regression is not None
+    if c.mde is not None and c.mde > rule.max_regression:
+        return (
+            f"underpowered: at {c.n_paired} scenarios this run could only detect changes "
+            f"larger than ~{c.mde:.2f}; a smaller regression would pass."
+        )
+    if rule.require_significance and 0 < c.n_paired <= _EXACT_MAX_N and 2.0 / 2**c.n_paired >= alpha:
+        return (
+            f"underpowered: with {c.n_paired} paired scenarios the exact permutation test cannot "
+            f"reach p < {alpha:g}; a regression could never be flagged as significant."
+        )
+    if c.se == 0 and c.delta:
+        return (
+            f"underpowered: the bootstrap standard error is 0 at {c.n_paired} scenarios "
+            "(identical differences), so the minimum detectable effect is not meaningful."
+        )
+    return None
+
+
 def _regression(rule: GateRule, variant: str, c: PairedComparison, alpha: float) -> GateResult:
     assert rule.max_regression is not None
     text: str = _rule_text(rule)
     if c.delta is None:
-        return _fail(c.judge_id, variant, text, "no paired scenarios to compare")
+        reason: str = (
+            "no paired scenarios to compare"
+            if c.n_paired == 0
+            else "metric is undefined for this comparison (no finite delta)"
+        )
+        return _fail(c.judge_id, variant, text, reason)
     observed: str = (
         f"Δ {c.delta:+.2f}{_signed_interval(c.delta_ci_low, c.delta_ci_high)}, "
         f"p {'n/a' if c.p_value is None else f'{c.p_value:.3g}'} (unadjusted)"
@@ -145,11 +173,8 @@ def _regression(rule: GateRule, variant: str, c: PairedComparison, alpha: float)
     else:
         failed = c.p_value < alpha
     note: Optional[str] = None
-    if not failed and c.mde is not None and c.mde > rule.max_regression:
-        note = (
-            f"underpowered: at {c.n_paired} scenarios this run could only detect changes "
-            f"larger than ~{c.mde:.2f}; a smaller regression would pass."
-        )
+    if not failed:
+        note = _underpowered_note(rule, c, alpha)
     return GateResult(
         judge_id=c.judge_id, variant_id=variant, rule=text,
         status="fail" if failed else "pass", observed=observed, note=note,
@@ -169,6 +194,7 @@ def _regression_rows(
     baseline_missing: bool,
     on_missing_baseline: Literal["skip", "fail"],
     alpha: float,
+    run_stats: Optional[RunStats] = None,
 ) -> List[GateResult]:
     if baseline_missing:
         return [_missing_baseline(rule, on_missing_baseline)]
@@ -190,8 +216,34 @@ def _regression_rows(
                 _fail(rule.judge, variant, text, f"no comparison for judge '{rule.judge}' on variant '{variant}'")
             )
         rows.extend(_regression(rule, variant, c, alpha) for c in chosen)
+    if rule.judge == "*" and run_stats is not None:
+        rows.extend(_unmatched_rows(rule, text, run_stats, by_variant))
     if not rows:
         rows.append(_fail(rule.judge, rule.variant, text, "no comparisons available"))
+    return rows
+
+
+def _unmatched_rows(
+    rule: GateRule, text: str, run_stats: RunStats, by_variant: Dict[str, List[PairedComparison]]
+) -> List[GateResult]:
+    """SKIP rows for candidate variants/judges a ``*`` rule could not compare."""
+    seen: Set[Tuple[str, str]] = set()
+    rows: List[GateResult] = []
+    for cell in run_stats.judges:
+        if rule.variant and cell.variant_id != rule.variant:
+            continue
+        key: Tuple[str, str] = (cell.variant_id, cell.judge_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        if any(c.judge_id == cell.judge_id for c in by_variant.get(cell.variant_id, [])):
+            continue
+        rows.append(
+            GateResult(
+                judge_id=cell.judge_id, variant_id=cell.variant_id, rule=text, status="skip",
+                reason="not in baseline",
+            )
+        )
     return rows
 
 
@@ -238,7 +290,9 @@ def evaluate_gates(
     for rule in rules:
         if rule.max_regression is not None:
             results.extend(
-                _regression_rows(rule, compare, baseline_missing, on_missing_baseline, alpha)
+                _regression_rows(
+                    rule, compare, baseline_missing, on_missing_baseline, alpha, run_stats
+                )
             )
         elif run_stats is None:
             results.append(_fail(rule.judge, rule.variant, _rule_text(rule), NO_STATS_REASON))

@@ -5,7 +5,7 @@ import logging
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Annotated, Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional, Tuple
 
 import typer
 from rich.console import Console
@@ -38,6 +38,7 @@ from gavel_ai.models.config import EvalConfig, GateRule
 from gavel_ai.models.runtime import OutputRecord, ReporterConfig
 from gavel_ai.reporters.oneshot_reporter import OneShotReporter
 from gavel_ai.reporters.report_input import build_report_input
+from gavel_ai.storage.utils import atomic_write_text
 from gavel_ai.telemetry import get_tracer
 
 tracer = get_tracer(__name__)
@@ -321,6 +322,38 @@ def run(
         raise typer.Exit(code=code)
 
 
+_STALE_ON_REJUDGE: Tuple[str, ...] = ("gates.json", "compare_*.json", "compare_*.md")
+_PRESERVED_MANIFEST_FIELDS: Tuple[str, ...] = ("timestamp", "duration_seconds")
+
+
+def _remove_stale_artifacts(run_dir: Path) -> List[str]:
+    """Delete gates/compare artifacts that a re-judge would leave stale; return their names."""
+    removed: List[str] = []
+    for pattern in _STALE_ON_REJUDGE:
+        for path in sorted(run_dir.glob(pattern)):
+            path.unlink()
+            removed.append(path.name)
+    return removed
+
+
+def _read_manifest_fields(run_dir: Path) -> Dict[str, Any]:
+    try:
+        data: Dict[str, Any] = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return {k: data[k] for k in _PRESERVED_MANIFEST_FIELDS if k in data}
+
+
+def _restore_manifest_fields(run_dir: Path, fields: Dict[str, Any]) -> None:
+    """Keep the original run's ``timestamp`` / ``duration_seconds`` after a re-judge."""
+    manifest: Path = run_dir / "manifest.json"
+    if not fields or not manifest.exists():
+        return
+    data: Dict[str, Any] = json.loads(manifest.read_text(encoding="utf-8"))
+    data.update(fields)
+    atomic_write_text(manifest, json.dumps(data, indent=2))
+
+
 @app.command()
 def judge(
     run_id: str = typer.Option(..., "--run", help="Run ID to judge"),
@@ -349,8 +382,17 @@ def judge(
 
         run_ctx.processor_results = records
 
+        removed: List[str] = _remove_stale_artifacts(run_ctx.run_dir)
+        if removed:
+            console.print(
+                f"Removed stale artifacts from the previous judging ({', '.join(removed)}); "
+                "re-run `gavel oneshot compare` / gates to regenerate them."
+            )
+        original: Dict[str, Any] = _read_manifest_fields(run_ctx.run_dir)
+
         run_async(JudgeRunnerStep(app_logger).execute(run_ctx))
         run_async(ReportRunnerStep(app_logger).execute(run_ctx))
+        _restore_manifest_fields(run_ctx.run_dir, original)
 
         console.print(
             f"[bold green]✓ Completed judging ({len(records)} results processed)[/bold green]"

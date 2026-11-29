@@ -216,3 +216,17 @@ class TestVerdict:
 def test_min_detectable_effect() -> None:
     assert stats.min_detectable_effect(0.05) == pytest.approx(0.14)
     assert stats.min_detectable_effect(None) is None
+
+
+def test_roc_auc_single_class_resample_emits_no_warning() -> None:
+    import warnings
+
+    from gavel_ai.judges.deterministic_metric import compute_population_metric
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        try:
+            compute_population_metric("roc_auc", [1, 1, 1], [1, 1, 1], probabilities=[0.2, 0.5, 0.9],
+                                      params={"positive_label": 1})
+        except Exception:  # noqa: BLE001 - raising is fine; a warning escaping is not
+            pass

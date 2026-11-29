@@ -75,7 +75,7 @@ The scorer library and the plugin path slot into the **existing** `JudgeRegistry
   - `EvalConfig.execution` is `Optional[ExecutionConfig]`, default `None`.
   - `context.deterministic_metrics` is read only by `ReportRunnerStep` and `OneShotReporter`. Autotune does not read it.
   - `.gavel/` is in `.gitignore`.
-- **Must not change:** the `results_raw.jsonl` immutability invariant (records are appended once); the judge score scale `[0, 1]`; existing judge type names; existing CLI flags and their meanings; the exit-1 error contract. The conversational, autotune and generate code paths are not edited, but they do pick up the `create_agent` fix (ADR-9).
+- **Must not change:** the `results_raw.jsonl` immutability invariant (records are appended once); the judge score scale `[0, 1]`; existing judge type names; existing CLI flags and their meanings; the exit-1 error contract. The conversational processor now also merges agent-level `model_parameters` (review fixes); the autotune and generate code paths are not edited, but they do pick up the `create_agent` fix (ADR-9).
 - **Patterns to follow:**
   - `Step` subclasses with `safe_execute`;
   - `RecordDataSource`/`StructDataSource` for artifacts where they fit;
@@ -911,3 +911,12 @@ Final contracts for P3 and divergences from the design above.
 - **CLI**: `compare` uses a dedicated stderr-only logger so `--json` stdout is pure and CliRunner stays safe. `typer.Exit(3)` is raised outside the broad `except Exception` in `run`. `compare` evaluates gates against the baseline passed on the command line, not `gates.baseline`. The compare table collapses padding on terminals narrower than 110 columns (CI logs are 80).
 - **Tests**: scorer judges log per scenario through `judges.judge_executor`'s module logger, which crashes `CliRunner` under pytest `log_cli`; `tests/integration/test_trustworthy_scores_e2e.py` sets that logger's `propagate=False`. Run ids have one-second resolution, so the e2e sleeps 1.1 s between runs. Shared on-disk run builder: `tests/run_dir_builder.py`.
 - **Not done**: `compare` JSON/markdown do not carry per-side confidence intervals (only paired means); `--fail-on-regression` is not reflected in `CompareResult`.
+
+## Reflect: review fixes (`feat/review-fixes`)
+
+- Underpowered note (FR-5.7) now also fires when the exact permutation test cannot reach significance (`2/2**n >= alpha`, `n <= 12`, significance-required rules) and when the bootstrap SE is 0 with a nonzero delta (the `ptp == 0` shortcut yields `se = mde = 0`).
+- `oneshot judge` re-runs delete the stale `gates.json` and `compare_*.json/.md` (with a notice) and keep the manifest's original `timestamp` / `duration_seconds`.
+- Conversational variants merge agent-level `model_parameters` like `ScenarioProcessorStep`, so FR-1.1 holds in every workflow.
+- A `*` regression rule emits a SKIP row ("not in baseline") per candidate variant/judge cell without a comparison; skips never fail the gate. A NaN delta now reads "metric is undefined", not "no paired scenarios".
+- The "judge changed" warning only fires when both runs have a recorded `judge_specs.json`; fallback-derived specs hash differently from resolved ones.
+- sklearn warnings are suppressed on degenerate resamples; the "Computed statistics" line is DEBUG.

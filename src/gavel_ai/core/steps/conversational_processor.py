@@ -261,7 +261,15 @@ class ConversationalProcessingStep(Step):
                 )
 
             prompt_ref = agent.get("prompt")
-            model_def = ModelDefinition.model_validate(models[model_id])
+            # Agent-level model_parameters override the referenced model's (FR-1.1)
+            model_data = {
+                **models[model_id],
+                "model_parameters": {
+                    **(models[model_id].get("model_parameters") or {}),
+                    **(agent.get("model_parameters") or {}),
+                },
+            }
+            model_def = ModelDefinition.model_validate(model_data)
             return model_def, prompt_ref
 
         # 2. Check if it's a direct model name

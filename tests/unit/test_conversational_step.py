@@ -511,3 +511,18 @@ class TestConversationalProcessingStepScenarioLoading:
         assert len(scenarios) == 1
         assert scenarios[0].scenario_id == "model-scenario"
         assert scenarios[0].user_goal == "Test goal"
+
+
+def test_conversational_variant_merges_agent_model_parameters() -> None:
+    import logging
+
+    step = ConversationalProcessingStep(logging.getLogger("t"))
+    agents = {
+        "_models": {"m": {"model_provider": "anthropic", "model_family": "claude",
+                          "model_version": "x", "model_parameters": {"temperature": 0.7, "max_tokens": 100},
+                          "provider_auth": {"api_key": "k"}}},
+        "agent": {"model_id": "m", "prompt": "p:v1", "model_parameters": {"temperature": 0.1}},
+    }
+    model_def, prompt = step._resolve_variant(agents, "agent")
+    assert prompt == "p:v1"
+    assert model_def.model_parameters == {"temperature": 0.1, "max_tokens": 100}
