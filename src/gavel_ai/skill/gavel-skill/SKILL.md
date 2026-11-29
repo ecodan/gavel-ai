@@ -499,11 +499,17 @@ This explains *what* the judge found wrong.
 ```bash
 # After a good baseline run:
 gavel oneshot milestone --run <run-id> --comment "baseline after prompt v2"
-# After a change, compare new scores against milestone
+# After a change, compare new scores against milestone (paired, per scenario)
+gavel oneshot compare --eval <name> --baseline milestone
 ```
 
-A regression is a judge score that drops more than 1 point on average, or an
-increase in scenarios scoring below the threshold.
+`compare` reports a verdict per (variant, judge): `▼ regressed` means the drop is
+statistically significant, not just a lower mean. Add `--json` for machines and
+`--fail-on-regression` to exit 3. To fail CI automatically, configure `gates` in
+`eval_config.json` (or pass `--fail-under judge=0.8`); `gavel oneshot run` exits 3
+when a gate fails (1 = error, 2 = usage error). `--baseline` also accepts a run-directory
+path, which is how CI without a `.gavel/` history compares. Scores carry confidence
+intervals; set `execution.trials` > 1 to average out run-to-run noise.
 
 ---
 

@@ -71,6 +71,10 @@ Pydantic model: `gavel_ai.models.config.EvalConfig`
 | `async` | object | No | Advanced async config (takes precedence over `execution`) |
 | `conversational` | object | Cond. | Required when `eval_type == "conversational"` |
 | `error_policy` | object | No | Controls run behaviour on errors (see below). Omit to use defaults. |
+| `stats` | object | No | Statistics settings: confidence intervals and variant comparisons (see below) |
+| `gates` | object | No | CI gates; a failing gate makes `gavel oneshot run` exit 3 (see below) |
+
+Unknown top-level keys are ignored with a WARNING that suggests the closest key (`Did you mean 'gates'?`). Inside `stats`, `gates` and each gate rule, unknown keys are errors.
 
 ### `error_policy`
 
@@ -229,6 +233,44 @@ Configured once per eval; applies to every `deepeval.geval` judge in the run.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `max_concurrent` | int | 5 | Max parallel scenario executions |
+| `trials` | int | 1 | Independent executions of every (scenario, variant) pair (1-100). Scores average over trials; `run_stats.json` reports flakiness. Setting `seed` in a variant's `model_parameters` with `trials > 1` logs a warning (identical samples) |
+
+### `stats`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `ci_level` | float | 0.95 | Confidence level of intervals |
+| `bootstrap_samples` | int | 2000 | Resamples for per-record judges |
+| `population_bootstrap_samples` | int | 1000 | Resamples for classifier / regression metrics |
+| `permutation_samples` | int | 10000 | Permutations per paired comparison |
+| `seed` | int | 0 | Base seed (results are reproducible) |
+| `alpha` | float | 0.05 | Significance level of verdicts and of `max_regression` gates |
+| `min_effect` | float | 0.0 | Smallest absolute delta that can be a verdict |
+| `reference_variant` | string | `variants[0]` | Variant the others are compared with; must be in `variants` |
+| `low_power_scenarios` | int | 20 | Below this many scenarios a low-power note prints |
+
+### `gates`
+
+```json
+"gates": {
+  "baseline": "milestone",
+  "on_missing_baseline": "skip",
+  "max_error_rate": 0.02,
+  "rules": [
+    {"judge": "correctness", "min_mean": 0.80},
+    {"judge": "*", "max_regression": 0.02}
+  ]
+}
+```
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `baseline` | string | `"milestone"` | Run id, run-directory path, `"milestone"` or `"previous"` |
+| `on_missing_baseline` | `"skip"` \| `"fail"` | `"skip"` | What regression rules do without a baseline |
+| `max_error_rate` | float | none | Per-variant ceiling on system-under-test errors (0-1) |
+| `rules[]` | object | `[]` | `judge` (id, or `"*"` with `max_regression` only), optional `variant`, and **exactly one** of `min_mean`, `max_mean`, `min_ci_low`, `min_pass_rate` (judge needs a threshold), `max_regression`. `require_significance` (default true) applies to `max_regression` |
+
+`max_regression` compares with the baseline using the unadjusted p-value. Rules fail closed when statistics are missing. `ValidatorStep` rejects unknown judges/variants and malformed rules (`gates.rules[0].judge: unknown judge 'x'`) before any model call. CLI: `--fail-under JUDGE=VALUE` adds a `min_mean` rule; `--no-gates` disables gates. Full guide: `docs/guides/gating-in-ci.md`.
 
 ### `async` (advanced, takes precedence)
 

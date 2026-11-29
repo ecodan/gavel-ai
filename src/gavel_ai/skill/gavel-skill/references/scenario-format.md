@@ -63,6 +63,9 @@ them causes a `MissingTestCaseParamsError` at run time.
 | `deepeval.conversation_completeness` | Required | — | — | — | — |
 | `deepeval.conversational_geval` | Required | — | — | — | — |
 | `deepeval.turn_relevancy` | Required | — | — | — | — |
+| `exact_match`, `text_similarity` | Required | `expected` / `expected_output` (or `expected_field`) | — | — | — |
+| `contains` (no `values`) | Required | `expected` | — | — | — |
+| `regex`, `json_valid`, `json_schema`, `python` | Required | — | — | — | — |
 | `classifier` | Required | — | — | — | Required |
 | `regression` | Required | — | — | — | Required (numeric) |
 

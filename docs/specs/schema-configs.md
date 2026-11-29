@@ -26,6 +26,9 @@ Root evaluation configuration. Located at `config/eval_config.json` within the e
 | `conversational` | `ConversationalConfig \| null` | `null` | Required when `workflow_type = "conversational"` |
 | `tuning` | `TuningConfig \| null` | `null` | Required when `workflow_type = "autotune"` — see below |
 | `stats` | `StatsConfig` | all defaults | Statistics settings (confidence intervals, comparisons) — see below |
+| `gates` | `GatesConfig \| null` | `null` | CI gates: a failing gate makes `gavel oneshot run` exit 3 — see below |
+
+Unknown top-level keys are ignored with a WARNING that suggests the closest known key (`eval_config.json: unknown key 'gate' is ignored. Did you mean 'gates'?`). `stats` and `gates` (and each gate rule) are stricter: an unknown key inside them is a validation error, because a misspelled gate must not silently disable a CI check.
 
 ### TestSubject
 
@@ -101,6 +104,50 @@ Settings for `run_stats.json`, the report's `mean [CI] · n` cells and the varia
 ```
 
 Method: scenarios are the resampling unit (a scenario's score is the mean over its non-errored trials); intervals are percentile bootstraps; p-values come from a paired sign-flip permutation test and are Holm-adjusted across judges within one variant pair. See [schema-outputs.md](schema-outputs.md#run_statsjson).
+
+### GatesConfig
+
+CI gates, evaluated after the report by `gavel oneshot run` (and by `gavel oneshot compare`). Unknown keys are rejected. See [Gating in CI](../guides/gating-in-ci.md).
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `baseline` | `string` | `"milestone"` | Baseline for `max_regression` rules: a run id, a run-directory path (relative to the eval directory, or absolute), `"milestone"` (the newest run marked with `gavel oneshot milestone`) or `"previous"` (the run before this one, ordered by run id) |
+| `on_missing_baseline` | `"skip" \| "fail"` | `"skip"` | What `max_regression` rules do when no baseline resolves: `skip` (the rule is `SKIP`, the run can still pass) or `fail` |
+| `max_error_rate` | `float \| null` | `null` | Fail any variant whose system-under-test error rate (errored records / records) exceeds this, 0-1. Adds one row per variant |
+| `rules` | `GateRule[]` | `[]` | See below |
+
+### GateRule
+
+Each rule sets **exactly one** condition. `variant` limits a rule to one variant (default: every variant).
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `judge` | `string` | required | Judge id (`name`; `system_id` for external judges). `"*"` (every judge) is allowed only with `max_regression` |
+| `variant` | `string \| null` | `null` | Variant key; must be one of `variants` |
+| `min_mean` | `float` | | Fail when the mean score is below this |
+| `max_mean` | `float` | | Fail when the mean score is above this |
+| `min_ci_low` | `float` | | Fail when the lower bound of the confidence interval is below this (fails closed with fewer than 2 scenarios) |
+| `min_pass_rate` | `float` (0-1) | | Fail when the share of passing scenarios is below this. The judge needs an effective threshold |
+| `max_regression` | `float` (>= 0) | | Fail when the score is worse than the baseline's by more than this (direction-aware: a rise of a lower-is-better metric is a regression) |
+| `require_significance` | `boolean` | `true` | `max_regression` only: fail only when the drop is also statistically significant (`p_value < stats.alpha`) |
+
+`max_regression` uses the **unadjusted** `p_value` of the paired comparison, so a gate on one judge does not depend on how many other judges are configured. When a regression rule passes but the comparison's minimum detectable effect exceeds the limit, the row carries an `underpowered` note: the run could not have detected a regression of that size. Gates fail closed: missing statistics, a missing confidence interval or an uncomputable comparison fail the rule.
+
+`ValidatorStep` rejects, before any model call: a rule naming a judge or variant that is not configured, a rule with zero or several conditions, `judge: "*"` with an absolute condition, and `min_pass_rate` on a judge with no effective threshold. Messages carry the JSON path (`gates.rules[2].judge: unknown judge 'x'`).
+
+```json
+"gates": {
+  "baseline": "milestone",
+  "on_missing_baseline": "skip",
+  "max_error_rate": 0.02,
+  "rules": [
+    {"judge": "correctness", "min_mean": 0.80},
+    {"judge": "*", "max_regression": 0.02}
+  ]
+}
+```
+
+`gavel oneshot run --fail-under correctness=0.8` adds a `min_mean` rule for one run; `--no-gates` skips gate evaluation entirely.
 
 ### AsyncConfig
 
@@ -389,6 +436,8 @@ Missing sections are silently ignored. Parsed values are merged into the judge c
 - String `input` is available as `{{input}}`
 - `metadata` keys are merged in: `{{metadata_key}}`
 - Unknown placeholders pass through unchanged.
+
+A judge's criteria are rendered **once per run, from the first scenario**: a judge is constructed once and every scenario is scored against that single rendered text. A placeholder whose value differs between scenarios would therefore silently score every scenario against the first scenario's value, so `ValidatorStep` rejects it with an error (`placeholder(s) differ across scenarios ... but criteria are rendered once per judge`) before any model call. Use a placeholder only for values that are the same in every scenario, or use `scenarios.field_mapping` / the judge's per-scenario inputs (`expected_output`, `context`) for values that vary.
 
 ### ClassifierMetric config
 
