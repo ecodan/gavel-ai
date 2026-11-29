@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, List
@@ -126,7 +127,7 @@ def _classifier_judge() -> Dict[str, Any]:
                        "report_metric": "accuracy"}}
 
 
-def _two_variant_eval(eval_builder: Any, trials: int = 3) -> Any:
+def _two_variant_eval(eval_builder: Any, trials: int = 3, **extra: Any) -> Any:
     scenarios = [{"id": f"s{i}", "input": {"text": f"t{i}", "gold": "yes"},
                   "expected_behavior": "e"} for i in range(4)]
     return eval_builder(
@@ -137,6 +138,7 @@ def _two_variant_eval(eval_builder: Any, trials: int = 3) -> Any:
         judges=[_ext_judge(), _classifier_judge()],
         scenarios=scenarios,
         execution={"trials": trials},
+        **extra,
     )
 
 
@@ -201,3 +203,56 @@ def test_rejudge_is_idempotent_and_keeps_milestone(eval_builder: Any, fake_llm: 
     manifest = json.loads((run_dir / "manifest.json").read_text())
     assert manifest["is_milestone"] is True and manifest["milestone_comment"] == "keep"
     assert (run_dir / "judge_specs.json").exists()
+
+
+# ---------------------------------------------------------------------------
+# Report built from the run directory
+# ---------------------------------------------------------------------------
+
+
+def _strip_generated(html: str) -> str:
+    return re.sub(r"<strong>Generated:</strong>.*?</span>", "", html, flags=re.S)
+
+
+def _section(html: str, name: str) -> str:
+    match = re.search(rf'<section id="{name}">.*?</section>', html, flags=re.S)
+    assert match, f"section {name} missing"
+    return match.group(0)
+
+
+def test_report_command_matches_report_written_by_run(eval_builder: Any, fake_llm: Any) -> None:
+    fixture = _two_variant_eval(
+        eval_builder, trials=1, eval_extra={"error_policy": {"exit_on_error": False}}
+    )
+
+    def output(model_def: Any, prompt: str) -> str:
+        if "t1" in prompt:
+            raise RuntimeError("provider exploded")
+        return '{"label": "yes"}'
+
+    fake_llm.output_fn = output
+    ctx = asyncio.run(OneShotWorkflow(fixture.eval_context(), LOGGER).execute())
+    run_report = (ctx.run_dir / "report.html").read_text()
+
+    result = CliRunner().invoke(
+        oneshot_app,
+        ["report", "--run", ctx.run_id, "--eval", fixture.name, "--eval-root", str(fixture.root)],
+    )
+    assert result.exit_code == 0, result.output
+    cli_report = (ctx.run_dir / "report.html").read_text()
+
+    assert "Deterministic Metrics" in run_report and "skipped" in run_report.lower()
+    assert _section(cli_report, "summary") == _section(run_report, "summary")
+    assert _strip_generated(cli_report) == _strip_generated(run_report)
+    assert "ext-judge" in run_report  # external judge is listed
+
+
+def test_deterministic_only_run_still_lists_scenarios(eval_builder: Any, fake_llm: Any) -> None:
+    fixture = eval_builder(
+        models={"m": dict(BASE_MODEL)},
+        judges=[_classifier_judge()],
+        scenarios=[{"id": "only-det", "input": {"text": "t", "gold": "yes"}}],
+    )
+    ctx = asyncio.run(OneShotWorkflow(fixture.eval_context(), LOGGER).execute())
+    html = (ctx.run_dir / "report.html").read_text()
+    assert "Scenario only-det" in html

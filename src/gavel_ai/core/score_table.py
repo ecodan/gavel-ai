@@ -98,6 +98,15 @@ def _last_entry_per_record(entries: List[Dict[str, Any]]) -> List[Dict[str, Any]
     return list(latest.values())
 
 
+def read_judged_entries(run_dir: Path) -> List[Dict[str, Any]]:
+    """Entries of ``results_judged.jsonl`` with duplicates collapsed to the last per record.
+
+    Returns an empty list when the file does not exist.
+    """
+    judged = run_dir / "results_judged.jsonl"
+    return _last_entry_per_record(_read_jsonl(judged)) if judged.exists() else []
+
+
 def _rows_from_entries(entries: List[Dict[str, Any]]) -> List[ScoreRow]:
     rows: List[ScoreRow] = []
     for entry in entries:
@@ -151,10 +160,7 @@ def load_score_table(run_dir: Path) -> ScoreTable:
     if manifest.exists():
         run_id = str(json.loads(manifest.read_text(encoding="utf-8")).get("run_id", run_id))
 
-    judged = run_dir / "results_judged.jsonl"
-    entries: List[Dict[str, Any]] = (
-        _last_entry_per_record(_read_jsonl(judged)) if judged.exists() else []
-    )
+    entries: List[Dict[str, Any]] = read_judged_entries(run_dir)
     det = run_dir / "results_deterministic.json"
     population: List[PopulationSample] = _population_from_file(det) if det.exists() else []
 

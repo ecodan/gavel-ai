@@ -50,15 +50,16 @@ class OneShotReporter(Jinja2Reporter):
         run_id = get_val(run, "run_id", "unknown")
         title = get_val(run, "metadata", {}).get("eval_name", run_id)
 
-        # Build error set from raw_results: (scenario_id, variant_id) → has error
-        error_set: Set[Tuple[str, str]] = set()
+        # Build error set: (scenario_id, variant_id, trial) → the SUT call errored
+        error_set: Set[Tuple[str, str, int]] = set()
         raw_results = getattr(run, "raw_results", None) or []
-        for raw in raw_results:
+        for raw in [*raw_results, *(get_val(run, "results", []) or [])]:
             sid = raw.get("scenario_id") if isinstance(raw, dict) else getattr(raw, "scenario_id", None)
             vid = raw.get("variant_id") if isinstance(raw, dict) else getattr(raw, "variant_id", None)
             err = raw.get("error") if isinstance(raw, dict) else getattr(raw, "error", None)
+            trial_val = raw.get("trial", 0) if isinstance(raw, dict) else getattr(raw, "trial", 0)
             if sid and vid and err is not None:
-                error_set.add((sid, vid))
+                error_set.add((sid, vid, int(trial_val or 0)))
 
         # Build scenarios mapping
         scenario_map: Dict[str, ScenarioResult] = {}
@@ -91,6 +92,7 @@ class OneShotReporter(Jinja2Reporter):
 
             scenario_id = get_val(result, "scenario_id", "unknown")
             variant_id = get_val(result, "variant_id", "unknown")
+            trial = int(get_val(result, "trial", 0) or 0)
             subject_id = get_val(result, "subject_id") or get_val(result, "test_subject", "default")
 
             if scenario_id not in scenario_map:
@@ -116,7 +118,7 @@ class OneShotReporter(Jinja2Reporter):
                 timestamp = datetime.now().isoformat()
 
             # Determine if this (scenario, variant) had a processor error
-            is_error = (scenario_id, variant_id) in error_set
+            is_error = (scenario_id, variant_id, trial) in error_set
 
             # Map judgments and accumulate scores
             judgments = []
@@ -125,6 +127,7 @@ class OneShotReporter(Jinja2Reporter):
                 j_score = get_val(j, "score", 0)
                 j_reasoning = get_val(j, "reasoning", "")
                 j_evidence = get_val(j, "evidence", "")
+                j_error = get_val(j, "error")
 
                 judgments.append({
                     "judge_id": j_id,
@@ -133,8 +136,8 @@ class OneShotReporter(Jinja2Reporter):
                     "evidence": j_evidence
                 })
 
-                if not is_error:
-                    # Accumulate score
+                if not is_error and j_error is None:
+                    # Accumulate score (every trial counts toward the summary mean)
                     if variant_id not in judge_sums:
                         judge_sums[variant_id] = {}
                     judge_sums[variant_id][j_id] = judge_sums[variant_id].get(j_id, 0.0) + float(j_score)
@@ -161,6 +164,9 @@ class OneShotReporter(Jinja2Reporter):
                     duration_ms=float(timing_ms or 0.0),
                 ))
 
+            # Per-scenario detail shows trial 0; the other trials only feed the summaries
+            if trial != 0 and variant_id in scenario_map[scenario_id].variants:
+                continue
             variant_result = VariantResult(
                 variant_id=variant_id,
                 turns=turns,
@@ -180,20 +186,22 @@ class OneShotReporter(Jinja2Reporter):
                 count = judge_counts.get(variant_id, {}).get(j_id, 1)
                 summary_metrics[variant_id][j_id] = total / count if count > 0 else 0.0
 
-        # Populate performance_metrics
-        variant_scenario_counts: Dict[str, int] = {}
+        # Populate performance_metrics from every record (all trials)
+        variant_counts: Dict[str, int] = {}
+        variant_time: Dict[str, float] = {}
         for result in results:
             vid = get_val(result, "variant_id", "unknown")
-            variant_scenario_counts[vid] = variant_scenario_counts.get(vid, 0) + 1
+            timing = get_val(result, "timing_ms")
+            if timing is None:
+                timing = (get_val(result, "metadata", {}) or {}).get("duration_ms", 0.0)
+            variant_counts[vid] = variant_counts.get(vid, 0) + 1
+            variant_time[vid] = variant_time.get(vid, 0.0) + float(timing or 0.0) / 1000.0
 
-        for variant, count in variant_scenario_counts.items():
-            total_timing = 0.0
-            for scenario in scenario_map.values():
-                if variant in scenario.variants:
-                    total_timing += scenario.variants[variant].timing.get("total_time", 0.0)
+        for variant, count in variant_counts.items():
+            total_timing = variant_time[variant]
             performance_metrics[variant] = {
                 "avg_turn_time": total_timing / count if count > 0 else 0.0,
-                "total_time": total_timing
+                "total_time": total_timing,
             }
 
         # Build scenarios_by_subject
@@ -241,6 +249,7 @@ class OneShotReporter(Jinja2Reporter):
         run_metadata: Dict[str, Any] = getattr(run, "metadata", {}) or {}
         ctx["input_source"] = run_metadata.get("input_source", "")
         ctx["scenario_count"] = run_metadata.get("scenario_count", 0)
+        ctx["trials"] = int(run_metadata.get("trials", 1) or 1)
 
         # subject_names: prefer metadata, fall back to unique subjects from scenario map
         subject_names: List[str] = run_metadata.get("subject_names", [])

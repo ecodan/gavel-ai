@@ -837,3 +837,24 @@ async def test_run_compare_gate_fails_with_exit_3(tmp_path: Path) -> None: ...
 - **`prepare_judge_configs` must not mutate the cached eval config.** The current inline code does; a test asserts the config object read from the context is unchanged after preparation.
 - **Template contention** on `oneshot.html` across P1/P2/P5. Keep P1's edit minimal; P5 uses a separate partial. The Eval Summary block exists twice in the template today (the per-subject branch and the flat branch); P1 folds the judge and deterministic tables into Jinja macros first, so later partitions edit one copy.
 - **Permutation p-value floor:** with `P = 10,000` the smallest p is ~1e-4, so Holm-adjusted p for many judges can be floored. This is documented, and adequate for α = 0.05.
+
+---
+
+## Reflect: Partition 1 (feat/scoring-foundations)
+
+Divergences and additions made while building P1; later partitions should read these as the final contracts.
+
+- **`prepare_judge_configs(context, *, run_preflight=True) -> PreparedJudges`** lives in `core/steps/judge_runner.py`. `PreparedJudges` has `configs` (prepared copies), `resolved` (the same judges before criteria templating, the input of `config_hash`), `external`, `per_record`, `deterministic` and `eval_dir`. `ValidatorStep` calls it with `run_preflight=False` and constructs every in-process judge itself; `JudgeRunnerStep` calls it with the default, which constructs only the judge classes that define `preflight` and runs the hook.
+- **External judges are not injected** with `_gavel_eval_dir` / `field_mapping` (their config is sent to the remote system as `custom_config`; a local path means nothing there). Every in-process judge is injected.
+- **GEval's expected-output check** moved to `DeepEvalJudge.preflight` (via `judges/_preflight.py`, which holds `resolve_scenario_field` and `validate_geval_expected_output`; the old private names are still importable from `judge_runner`). Consequence: DeepEval judges are constructed once more at preflight, so a missing API key now surfaces as a `ConfigError` naming the judge.
+- **OQ-7 guard** is `find_varying_placeholders(judge_config, scenarios)` in `judge_runner.py`, called by `ValidatorStep` on the `resolved` configs.
+- **`JudgeConfig.judge_id`** (property): `system_id or name` for external judges, else `name`. Use it everywhere a judge id is needed.
+- **`get_trials(eval_config)`** is in `models/config.py` (not exported from `gavel_ai.models`).
+- **Executor progress label** for trials is passed as `variant_id="a trial 2/3"`; `core/executor.py` is unchanged.
+- **`core/score_table.py`** also exposes `read_judged_entries(run_dir)` (last entry per record, warns on duplicates); `build_report_input` uses it so the report and the table agree.
+- **`results_deterministic.json` is always written** on a judge pass (empty `results` when none), so a re-judge that removed a metric does not leave a stale file.
+- **`storage/utils.py::atomic_write_text`** is the shared temp-file + `os.replace` writer (used for judged results, deterministic results, manifest, judge specs).
+- **`RunData`** in `report_runner.py` is now an alias of `reporters.report_input.ReportInput`.
+- **`DeterministicRunResult.details`** is `Optional[Any]` until P5 types it as `ClassifierDetails`.
+- **`JudgeRegistry`** is untouched in P1; `judge_runner` reads `JudgeRegistry._registry.get(...)` in one helper (`_judge_class`) and `judge_specs.py` does the same. P4's `get_class` should replace both call sites when the branches merge.
+- **Test infrastructure:** `tests/conftest.py` gained `eval_builder` (real on-disk eval dir) and `fake_llm` (patches `ProviderFactory` in `prompt_processor`); `tests/fixtures/eval_root/support-bot/runs/` holds three fixture runs.

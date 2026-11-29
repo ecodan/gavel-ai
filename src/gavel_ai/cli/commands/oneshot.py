@@ -24,6 +24,7 @@ from gavel_ai.core.workflows.oneshot import OneShotWorkflow
 from gavel_ai.log_config import get_application_logger
 from gavel_ai.models.runtime import OutputRecord, ReporterConfig
 from gavel_ai.reporters.oneshot_reporter import OneShotReporter
+from gavel_ai.reporters.report_input import build_report_input
 from gavel_ai.telemetry import get_tracer
 
 tracer = get_tracer(__name__)
@@ -333,28 +334,10 @@ def _generate_report(
 
     typer.echo(f"Generating report for run '{run_id}' in evaluation '{real_eval_name}'...")
 
-    results = []
-    if run_ctx.results_judged.exists():
-        results = list(run_ctx.results_judged.read())
-    elif run_ctx.results_raw.exists():
-        results = list(run_ctx.results_raw.read())
-    else:
+    if not (run_ctx.results_judged.exists() or run_ctx.results_raw.exists()):
         raise ConfigError(f"No results found for run {run_id}")
 
-    metadata: Dict[str, Any] = {}
-    if run_ctx.run_metadata.exists():
-        metadata_obj = run_ctx.run_metadata.read()
-        if hasattr(metadata_obj, "model_dump"):
-            metadata = metadata_obj.model_dump()
-        else:
-            metadata = metadata_obj
-    else:
-        metadata = {
-            "eval_name": real_eval_name,
-            "run_id": run_id,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "status": "unknown",
-        }
+    report_input = build_report_input(run_ctx.run_dir, eval_ctx)
 
     templates_dir = Path(__file__).parent.parent.parent / "reporters" / "templates"
     reporter_config = ReporterConfig(
@@ -363,16 +346,9 @@ def _generate_report(
     )
     reporter = OneShotReporter(reporter_config)
 
-    class ReportData:
-        def __init__(self, metadata: dict, results: list, run_id: str) -> None:
-            self.metadata = metadata
-            self.results = results
-            self.run_id = run_id
-
-    report_data = ReportData(metadata, results, run_id)
     template_name = template if template else "oneshot.html"
 
-    report_content = run_async(reporter.generate(report_data, template_name))
+    report_content = run_async(reporter.generate(report_input, template_name))
 
     report_path = run_ctx.run_dir / "report.html"
     with open(report_path, "w", encoding="utf-8") as f:

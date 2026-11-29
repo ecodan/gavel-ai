@@ -15,7 +15,6 @@ Per Tech Spec 3.9: Extracted from run() lines 320-444.
 import json
 import logging
 import time
-from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -36,20 +35,13 @@ from gavel_ai.models.runtime import (
     ReporterConfig,
 )
 from gavel_ai.reporters.oneshot_reporter import OneShotReporter
+from gavel_ai.reporters.report_input import ReportInput, build_report_input
 from gavel_ai.storage.utils import atomic_write_text, compute_config_hash
 from gavel_ai.telemetry import get_metadata_collector
 
 
-@dataclass
-class RunData:
-    """Data object for reporter - holds run metadata and results."""
-
-    metadata: Dict[str, Any] = field(default_factory=dict)
-    results: List[Dict[str, Any]] = field(default_factory=list)
-    telemetry: Dict[str, Any] = field(default_factory=dict)
-    raw_results: List[Dict[str, Any]] = field(default_factory=list)
-    deterministic_metrics: Optional[Dict[str, Any]] = None
-    scenario_inputs: Dict[str, str] = field(default_factory=dict)
+# Backwards-compatible name: the reporter input used to be assembled as ``RunData``.
+RunData = ReportInput
 
 
 class ReportRunnerStep(Step):
@@ -288,57 +280,10 @@ class ReportRunnerStep(Step):
         )
         reporter = OneShotReporter(reporter_config)
 
-        # Build input_source string from scenarios config
-        scenarios_cfg = getattr(eval_config, "scenarios", None)
-        if scenarios_cfg is not None:
-            input_source: str = f"{scenarios_cfg.source} ({scenarios_cfg.name})"
-        else:
-            input_source = ""
-
-        # Build subject_names from test_subjects prompt_name, falling back to processor results
-        subject_names: List[str] = [
-            ts.prompt_name
-            for ts in (eval_config.test_subjects or [])
-            if getattr(ts, "prompt_name", None)
-        ]
-        if not subject_names:
-            seen_subjects: set = set()
-            for pr in processor_results:
-                subj: str = getattr(pr, "test_subject", None) or "default"
-                if subj not in seen_subjects:
-                    seen_subjects.add(subj)
-                    subject_names.append(subj)
-
-        # Build scenario_inputs lookup: scenario_id → raw input string
-        # Used by reporter as authoritative fallback when evaluation_results lack scenario_input
-        scenarios_list = run_context.eval_context.scenarios.read()
-        scenario_inputs: Dict[str, str] = {
-            s.scenario_id: str(s.input) for s in scenarios_list
-        }
-
-        run_data = RunData(
-            metadata={
-                "eval_name": run_context.eval_context.eval_name,
-                "timestamp": timestamp,
-                "config_hash": config_hash,
-                "scenario_count": scenario_count,
-                "variant_count": len(eval_config.variants),
-                "eval_type": "oneshot",
-                "input_source": input_source,
-                "subject_names": subject_names,
-            },
-            results=evaluation_results,
-            telemetry={
-                "total_duration_seconds": run_metadata_stats.total_duration_seconds,
-                "llm_calls": run_metadata_stats.llm_calls.model_dump(),
-            },
-            raw_results=[r.model_dump() for r in processor_results],
-            deterministic_metrics=getattr(run_context, "deterministic_metrics", None),
-            scenario_inputs=scenario_inputs,
-        )
+        report_input = build_report_input(run_dir, run_context.eval_context)
 
         self.logger.debug(f"Generating report to {report_path}")
-        report_content = await reporter.generate(run_data, "oneshot.html")
+        report_content = await reporter.generate(report_input, "oneshot.html")
         with open(report_path, "w", encoding="utf-8") as f:
             f.write(report_content)
 

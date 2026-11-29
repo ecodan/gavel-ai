@@ -19,6 +19,15 @@ from gavel_ai.judges import DeepEvalJudge, JudgeRegistry
 from gavel_ai.judges.base import Judge
 
 
+@pytest.fixture(autouse=True)
+def _restore_registry():
+    """These tests clear the registry; put every registration back afterwards."""
+    snapshot = dict(JudgeRegistry._registry)
+    yield
+    JudgeRegistry._registry.clear()
+    JudgeRegistry._registry.update(snapshot)
+
+
 class TestJudgeRegistryBasics:
     """Test basic judge registry functionality."""
 

@@ -382,3 +382,27 @@ async def test_build_context_thresholds_present(reporter_config):
     assert ctx["response_truncate_threshold"] == RESPONSE_TRUNCATE_THRESHOLD
     assert ctx["input_collapse_threshold"] == 200
     assert ctx["response_truncate_threshold"] == 500
+
+
+def test_trials_summary_uses_all_records_detail_uses_trial_zero(reporter_config):
+    """Summary means average every trial; the per-scenario cell shows trial 0 only."""
+    from gavel_ai.reporters.oneshot_reporter import OneShotReporter
+    from gavel_ai.reporters.report_input import ReportInput
+
+    def entry(trial: int, score: float, output: str) -> dict:
+        return {
+            "scenario_id": "s1", "variant_id": "v1", "trial": trial, "test_subject": "p",
+            "processor_output": output, "timing_ms": 1000, "error": None,
+            "timestamp": "2026-01-01T00:00:00+00:00",
+            "judges": [{"judge_id": "j", "score": score, "reasoning": "", "evidence": None}],
+        }
+
+    run = ReportInput(
+        metadata={"eval_name": "e"},
+        results=[entry(0, 0.2, "first"), entry(1, 0.8, "second"), entry(2, 0.8, "third")],
+    )
+    ctx = OneShotReporter(reporter_config)._build_context(run)
+    assert ctx["summary_metrics"]["v1"]["j"] == pytest.approx(0.6)
+    variant = ctx["scenarios"][0]["variants"]["v1"]
+    assert variant["output"] == "first"
+    assert ctx["performance_metrics"]["v1"]["total_time"] == pytest.approx(3.0)
