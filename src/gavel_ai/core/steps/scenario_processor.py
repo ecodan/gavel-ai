@@ -15,16 +15,15 @@ Phase 2: Template rendering added to fix prompt loading bug.
 import logging
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Set
+from typing import Any, Callable, Dict, List, Optional, Set
 
 from gavel_ai.core.contexts import RunContext
 from gavel_ai.core.exceptions import ConfigError, ProcessorError, RunPolicyError
 from gavel_ai.core.executor import Executor
 from gavel_ai.core.issue_classifier import classify_message
 from gavel_ai.core.steps.base import Step, StepPhase
-from gavel_ai.models.config import ErrorPolicy
 from gavel_ai.models.agents import ModelDefinition
-from gavel_ai.models.config import AsyncConfig
+from gavel_ai.models.config import AsyncConfig, ErrorPolicy, get_trials
 from gavel_ai.models.runtime import (
     Input,
     OutputRecord,
@@ -45,6 +44,8 @@ def _make_output_record(
     input_item: Input,
     test_subject: str,
     variant_id: str,
+    model_version: Optional[str] = None,
+    trial: int = 0,
 ) -> OutputRecord:
     """Convert a ProcessorResult to an OutputRecord.
 
@@ -52,7 +53,9 @@ def _make_output_record(
         proc_result: Raw processor output
         input_item: The PromptInput that was processed (carries scenario_id)
         test_subject: Prompt/system under test name
-        variant_id: Model variant identifier
+        variant_id: Configured variant key (entry of eval_config.variants)
+        model_version: Model version string the variant resolved to
+        trial: Zero-based trial index
 
     Returns:
         OutputRecord ready for storage and downstream steps
@@ -62,6 +65,8 @@ def _make_output_record(
     return OutputRecord(
         test_subject=test_subject,
         variant_id=variant_id,
+        model_version=model_version,
+        trial=trial,
         scenario_id=input_item.id,
         processor_output=str(proc_result.output),
         timing_ms=int(metadata.get("total_latency_ms", metadata.get("latency_ms", 0))),
@@ -166,6 +171,7 @@ class ScenarioProcessorStep(Step):
         scenarios = context.eval_context.scenarios.read()
         async_config = eval_config.async_config or AsyncConfig()
         error_policy: ErrorPolicy = eval_config.error_policy
+        trials: int = get_trials(eval_config)
 
         if not eval_config.variants:
             raise ConfigError("No variants configured in eval_config")
@@ -330,7 +336,7 @@ class ScenarioProcessorStep(Step):
                 raise ConfigError(f"Variant '{variant}' not found in _models or agents")
 
             model_def = ModelDefinition.model_validate(model_data)
-            model_variant: str = model_data.get("model_version", "unknown")
+            model_version: Optional[str] = model_data.get("model_version")
 
             if not first_test_subject:
                 first_test_subject = test_subject
@@ -393,35 +399,53 @@ class ScenarioProcessorStep(Step):
                     f"Use 'prompt_input', 'external_http', or 'external_script'"
                 )
 
-            def _spool_result(input_item: Input, result: ProcessorResult) -> None:
-                """Convert result to OutputRecord, stream to disk, accumulate in list.
+            def _spool_for(trial: int) -> Callable[[Input, ProcessorResult], None]:
+                """Build the on_result callback that stamps ``trial`` on every record."""
 
-                For external runner results, uses the pre-computed metadata["external_tier"]
-                rather than re-deriving the tier via classify_message.
+                def _spool_result(input_item: Input, result: ProcessorResult) -> None:
+                    """Convert result to OutputRecord, stream to disk, accumulate in list.
 
-                Raises RunPolicyError immediately when the error policy requires halting.
-                """
-                record = _make_output_record(result, input_item, test_subject, model_variant)
-                context.results_raw.append(record)
-                all_records.append(record)
+                    For external runner results, uses the pre-computed
+                    metadata["external_tier"] rather than re-deriving the tier via
+                    classify_message.
 
-                if result.error is not None:
-                    tier = result.metadata.get("external_tier") or classify_message(result.error)
-                    log_msg = f"scenario {input_item.id} failed [{tier}]: {result.error}"
-                    self.logger.error(log_msg)
-                    context.run_logger.error(log_msg)
-                    if error_policy.should_halt(tier):
-                        raise RunPolicyError(log_msg, tier=tier, cause=Exception(result.error))
+                    Raises RunPolicyError immediately when the error policy requires halting.
+                    """
+                    record = _make_output_record(
+                        result,
+                        input_item,
+                        test_subject,
+                        variant,
+                        model_version=model_version,
+                        trial=trial,
+                    )
+                    context.results_raw.append(record)
+                    all_records.append(record)
 
-            executor = Executor(
-                processor=processor,
-                parallelism=async_config.num_workers,
-                error_handling="collect_all",
-                test_subject=test_subject,
-                variant_id=model_variant,
-            )
+                    if result.error is not None:
+                        tier = result.metadata.get("external_tier") or classify_message(
+                            result.error
+                        )
+                        log_msg = f"scenario {input_item.id} failed [{tier}]: {result.error}"
+                        self.logger.error(log_msg)
+                        context.run_logger.error(log_msg)
+                        if error_policy.should_halt(tier):
+                            raise RunPolicyError(
+                                log_msg, tier=tier, cause=Exception(result.error)
+                            )
 
-            await executor.execute(inputs, on_result=_spool_result)
+                return _spool_result
+
+            for trial in range(trials):
+                label: str = f"{variant} trial {trial + 1}/{trials}" if trials > 1 else variant
+                executor = Executor(
+                    processor=processor,
+                    parallelism=async_config.num_workers,
+                    error_handling="collect_all",
+                    test_subject=test_subject,
+                    variant_id=label,
+                )
+                await executor.execute(inputs, on_result=_spool_for(trial))
 
         # Store results in context for downstream steps
         context.processor_results = all_records
