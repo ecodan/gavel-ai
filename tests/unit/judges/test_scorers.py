@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Type
 
@@ -284,8 +285,11 @@ class TestSharedBehavior:
         j = _create("regex", {"pattern": "a"})
         assert j.score(_scn(), "a").score == 1.0
 
-    def test_throughput_sanity(self) -> None:
+    @pytest.mark.slow
+    def test_throughput_10k_exact_match(self) -> None:
         j = _create("exact_match")
         s = _scn(expected_output="a")
-        for _ in range(1000):
+        start = time.perf_counter()
+        for _ in range(10_000):
             j.score(s, "a")
+        assert time.perf_counter() - start < 10.0

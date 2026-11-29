@@ -244,6 +244,77 @@ Judges are configured inline within `test_subjects[].judges[]` in `eval_config.j
 | `deepeval.turn_relevancy` | `TurnRelevancyMetric` | Conversational turn-level relevancy |
 | `classifier` | `ClassifierMetric` | Deterministic; requires `prediction_field`, `actual_field` |
 | `regression` | `RegressionMetric` | Deterministic; requires `prediction_field`, `actual_field` |
+| `exact_match` | `ExactMatchScorer` | Scorer; needs an expected value; default threshold 1.0 |
+| `contains` | `ContainsScorer` | Scorer; `values` or the expected value; default threshold 1.0 |
+| `regex` | `RegexScorer` | Scorer; requires `pattern`; default threshold 1.0 |
+| `json_valid` | `JsonValidScorer` | Scorer; output parses as JSON; default threshold 1.0 |
+| `json_schema` | `JsonSchemaScorer` | Scorer; requires `schema` or `schema_path`; default threshold 1.0 |
+| `text_similarity` | `TextSimilarityScorer` | Scorer; needs an expected value; no default threshold |
+| `python` | `PythonJudge` | Plugin; requires `callable` (see "Custom judges") |
+| `<namespace>.<name>` | (entry point) | Plugin type from the `gavel_ai.judges` entry-point group |
+
+Run `gavel judges list` (or `--json`) to print every registered type with its kind (`llm`, `scorer`,
+`deterministic`, `plugin`), source (`built-in` or the distribution name/version), and a table of
+rejected plugins with the reason.
+
+### Scorer config
+
+Scorers run without network or LLM calls and never need a `model`. They score 0.0 (with reasoning)
+on bad output and never raise on it; bad config raises `ConfigError` at construction.
+
+Common keys (all scorers):
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `output_field` | `string` | none | Dot path into JSON output; score that field instead of the raw text. A missing field scores 0.0 |
+| `expected_field` | `string` | none | Dot path into the scenario for the expected value |
+
+Expected value order: `expected_field` -> `scenarios.field_mapping.expected_output` -> `expected_output`
+-> `expected` -> `expected_behavior`. Scorers that need an expected value (`exact_match`,
+`text_similarity`, and `contains` without `values`) fail validation with a `ConfigError` listing the scenario ids
+that have none (`preflight`). If a scorer still meets a missing expected value at evaluate time it scores 0.0
+with reasoning `"no expected value ..."`.
+
+| Type | Key | Default | Description |
+|------|-----|---------|-------------|
+| `exact_match` | `case_sensitive` | `false` | Compare case-sensitively |
+| | `strip` | `true` | Strip surrounding whitespace first |
+| | `normalize_whitespace` | `false` | Collapse runs of whitespace |
+| `contains` | `values` | none | Strings to look for (else the expected value) |
+| | `mode` | `"any"` | `any` or `all` |
+| | `case_sensitive` | `false` | |
+| `regex` | `pattern` | required | Compiled at construction |
+| | `flags` | none | Names (`IGNORECASE`, `"IGNORECASE\|MULTILINE"`) or letters (`"im"`), string or list |
+| | `match` | `"search"` | `search` or `fullmatch` |
+| | `must_match` | `true` | `false` inverts the score |
+| | | | Input is truncated to 1 MB |
+| `json_valid` | `extract` | `false` | First pull a fenced/embedded JSON block |
+| `json_schema` | `schema` | | Inline JSON Schema (exactly one of `schema`/`schema_path`) |
+| | `schema_path` | | File relative to the eval dir; confined to it (`ConfigError` otherwise). Remote `$ref`s are never fetched |
+| | `extract` | `true` | First pull a fenced/embedded JSON block. Reasoning lists up to 3 errors with their JSON path |
+| `text_similarity` | `method` | `"ratio"` | `ratio` (difflib) or `token_f1` (SQuAD-style) |
+
+### Custom judges (python & entry points)
+
+`type: "python"` loads `config.callable`, one of:
+
+- `"path/to/file.py:name"`: resolved against the eval directory and confined to it. The file is imported under
+  `gavel_user_judges.<sha1(path)[:10]>` once per process.
+- `"package.module:name"`: any importable module.
+
+`name` is either a function `(scenario, output, config)` (sync or async) returning a `float`, a `dict`
+(`JudgeResult` fields) or a `JudgeResult`, or a `Judge` subclass, which receives the `JudgeConfig` and runs
+its own `evaluate` (and `preflight`, if defined). Scores outside `[0, 1]` raise `JudgeError`; they are never clamped.
+`config` is the judge's `config` dict (including the injected `_gavel_eval_dir` and `field_mapping` keys).
+
+Installed packages register judge types via the `gavel_ai.judges` entry-point group
+(`acme.pii_leak = "acme_judges:PiiLeak"`). Entry-point types must contain a `.`, must load to a `Judge`
+subclass, and must be unique across distributions. Any violation (un-namespaced name, import error, non-`Judge`
+target, two distributions offering one name) is logged at ERROR and the type becomes unavailable; evals using it
+fail at run start with the reason, and other types are unaffected. `DeterministicMetric` plugins are not supported.
+
+**Trust boundary:** plugin and `python` judge code runs in-process with full privileges, the same boundary as
+`protocol: "script"` SUTs. Only run evals and install packages you trust.
 
 ### Markdown Judge Config Format
 
