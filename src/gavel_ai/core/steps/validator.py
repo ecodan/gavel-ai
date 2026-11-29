@@ -90,7 +90,7 @@ class ValidatorStep(Step):
         path = context.eval_context.config_dir / "eval_config.json"
         try:
             raw: Any = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, TypeError):
             return
         if not isinstance(raw, dict):
             return
