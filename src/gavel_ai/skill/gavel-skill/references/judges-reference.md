@@ -354,6 +354,40 @@ conversation. Catches off-topic responses within an otherwise coherent conversat
 
 ---
 
+## Scorers (No LLM Call)
+
+Scorers are deterministic per-record judges: they run without a network or model, score each scenario
+0.0-1.0 and appear in `results_judged.jsonl` like any judge. Bad output scores 0.0 with reasoning; bad config raises
+`ConfigError` at validation. A scorer that needs an expected value (`exact_match`, `text_similarity`, `contains`
+without `values`) fails validation, before any model call, naming the scenarios that lack one. Default threshold is
+1.0 (pass = exact), except `text_similarity` (no threshold; set `threshold` to get a pass rate).
+
+| Type | Scores 1.0 when | Key options |
+|---|---|---|
+| `exact_match` | output equals the expected value | `case_sensitive`, `strip`, `normalize_whitespace` |
+| `contains` | output contains `values` (or the expected value) | `values`, `mode` (`any`/`all`), `case_sensitive` |
+| `regex` | output matches `pattern` | `pattern`, `flags`, `match` (`search`/`fullmatch`), `must_match` |
+| `json_valid` | output parses as JSON | `extract` (pull a fenced block first) |
+| `json_schema` | output validates against a JSON Schema | `schema` or `schema_path` (inside the eval dir), `extract` |
+| `text_similarity` | graded similarity to the expected value | `method` (`ratio`, `token_f1`) |
+
+All scorers accept `output_field` (dot path into JSON output) and `expected_field`. List every registered type with
+`gavel judges list`.
+
+### `python` and entry-point plugins
+
+```json
+{"name": "rules", "type": "python", "config": {"callable": "judges/rules.py:score"}}
+```
+
+`callable` is `"path/to/file.py:name"` (relative to the eval dir) or `"package.module:name"`; `name` is a function
+`(scenario, output, config)` returning a float, a dict or a `JudgeResult`, or a `Judge` subclass. Scores outside
+[0, 1] are an error. Packages can register namespaced types (`acme.pii_leak`) via the `gavel_ai.judges` entry-point
+group. Plugin code runs in-process with full privileges: only install what you trust. An unregistered judge type is
+a validation error.
+
+---
+
 ## Deterministic Judges (No LLM Call)
 
 Deterministic judges compare model output against a ground-truth value from the
@@ -363,9 +397,10 @@ and fully reproducible.
 **Requirement**: The model must output **valid JSON** containing the prediction
 field. Set the extraction path with `prediction_field` (default: `"prediction"`).
 
-**Results**: Written to `ReportData.deterministic_results`, rendered as a separate
-section in the HTML report. **Not** written to `results_raw.jsonl` or
-`results_judged.jsonl`.
+**Results**: Population metrics (one number over all scenarios per variant) are
+written to `results_deterministic.json` and rendered as a separate section in the
+HTML report, with a bootstrap confidence interval in `run_stats.json`. They are
+**not** in `results_judged.jsonl`.
 
 ---
 
@@ -394,7 +429,7 @@ must be present in `scenario.input` (as a dict key) or at the top level.
 }
 ```
 
-**`report_metric` options**: `"accuracy"` (default), `"f1"`, `"fbeta"` (requires `"beta": float`)
+**`report_metric` options**: `"accuracy"` (default), `"f1"`, `"fbeta"` (requires `"beta": float`), `"precision"`, `"recall"`, `"balanced_accuracy"`, `"mcc"`, `"cohen_kappa"`, and the probability metrics `"roc_auc"`, `"log_loss"`, `"brier"` (need `probability_field`; scalar probabilities also need `positive_label`). `average` (`weighted` default, `macro`, `micro`) applies to f1/fbeta/precision/recall. Labels are normalized (`strip().lower()`) before scoring, so the metric agrees with the per-sample match column. Metrics are computed per variant; the report shows per-class precision/recall/F1 and a confusion matrix.
 
 **Scaffold**: `gavel oneshot create --template classification` generates a ready-to-use
 classifier eval. `field_mapping.expected_output` defaults to `"expected"`.
@@ -426,7 +461,7 @@ value.
 }
 ```
 
-**`report_metric` options**: `"mean_absolute_error"` (default), `"mean_squared_error"`, `"r2_score"`
+**`report_metric` options**: `"mean_absolute_error"` (default), `"mean_squared_error"`, `"root_mean_squared_error"`, `"median_absolute_error"`, `"mean_absolute_percentage_error"`, `"max_error"`, `"r2_score"`. All but `r2_score` are lower-is-better; comparisons and gates respect the direction.
 
 **Scaffold**: `gavel oneshot create --template regression` generates a ready-to-use
 regression eval.
@@ -469,7 +504,7 @@ Each line is one scenario execution with embedded judge results:
   "judges": [
     {
       "judge_id": "quality-judge",
-      "score": 8,
+      "score": 0.8,
       "reasoning": "The response correctly addresses the refund window...",
       "evidence": "DeepEval deepeval.geval score: 0.789"
     }
@@ -488,13 +523,24 @@ found wrong. Common root causes:
 | Low `answer_relevancy` | Model is hedging, refusing, or going off-topic |
 | Inconsistent scores for similar scenarios | Judge criteria / evaluation steps are ambiguous |
 
-### Milestone comparison
+### Statistics: confidence intervals, trials and comparisons
+
+Every score in the report and CLI is a mean over scenarios with a bootstrap confidence interval
+(`0.81 [0.77, 0.85] · n 40`). With `execution.trials > 1` a scenario's score is the mean over its trials and
+the `Flaky` column shows how often pass/fail flips between trials. With two or more variants the report and CLI
+add a variant comparison (delta, interval, Holm-adjusted p, verdict). A run with fewer than 20 scenarios prints a
+low-power note: differences smaller than the stated size are unlikely to be detected. Errored records are excluded
+from scores and reported separately.
+
+### Milestone comparison and gates
 
 After establishing a good baseline:
 1. Mark it: `gavel oneshot milestone --run <run-id> --comment "baseline after prompt v2"`
-2. After future changes, run again and compare scores.
-3. A regression is any judge score that drops by more than 1 point on average,
-   or any increase in the count of scenarios scoring below the threshold.
+2. After future changes, run again and compare: `gavel oneshot compare --eval <name> --baseline milestone`.
+   Each (variant, judge) row has a paired delta, interval and verdict (`▲ improved`, `▼ regressed`,
+   `= no significant change`, `? insufficient data`), plus the scenarios that regressed most.
+3. To enforce it, add `gates` to `eval_config.json`; `gavel oneshot run` then exits 3 when a gate fails
+   (see `config-schema.md` and `docs/guides/gating-in-ci.md`).
 
 ### Threshold calibration
 

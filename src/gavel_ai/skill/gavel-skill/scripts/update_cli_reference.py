@@ -16,10 +16,13 @@ OUTPUT_FILE = REFERENCES_DIR / "cli-reference.md"
 
 SUBCOMMANDS: list[list[str]] = [
     [],
+    ["init"],
     ["oneshot"],
     ["oneshot", "create"],
     ["oneshot", "run"],
     ["oneshot", "judge"],
+    ["oneshot", "compare"],
+    ["oneshot", "analyze"],
     ["oneshot", "report"],
     ["oneshot", "list"],
     ["oneshot", "milestone"],
@@ -29,6 +32,8 @@ SUBCOMMANDS: list[list[str]] = [
     ["autotune"],
     ["autotune", "create"],
     ["autotune", "run"],
+    ["judges"],
+    ["judges", "list"],
 ]
 
 
@@ -39,6 +44,23 @@ def run_help(args: list[str]) -> str:
         text=True,
     )
     return result.stdout.strip()
+
+
+EXIT_CODES_NOTE: str = """
+## Exit codes (`oneshot run`, `oneshot compare`)
+
+| Code | Meaning |
+|------|---------|
+| 0 | Success (all evaluated gates passed or none configured) |
+| 1 | Error: invalid config (including invalid `gates`), provider failure, no baseline / no shared scenarios for `compare` |
+| 2 | Usage error (e.g. malformed `--fail-under`, which must be `JUDGE=VALUE`) |
+| 3 | A gate failed, or `compare --fail-on-regression` found a regression |
+
+A failed gate is a quality outcome: the run still writes `report.html`, `run_stats.json`, `gates.json` and, for
+regression rules, `compare_<baseline>.json` / `.md`. `--no-gates` skips gate evaluation (no `gates.json`).
+`--baseline` accepts a run id, a run-directory path (for CI, where `.gavel/` has no runs), `milestone` or `previous`.
+See `docs/guides/gating-in-ci.md`.
+"""
 
 
 EXTERNAL_RUNNER_NOTE: str = """
@@ -99,6 +121,8 @@ def build_reference() -> str:
         lines.append("```")
         lines.append("")
 
+    lines.append(EXIT_CODES_NOTE.strip())
+    lines.append("")
     lines.append(EXTERNAL_RUNNER_NOTE.strip())
     lines.append("")
 

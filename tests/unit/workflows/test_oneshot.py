@@ -167,7 +167,7 @@ class TestOneShotWorkflow:
 
         await workflow.execute()
 
-        workflow._execute_steps.assert_called_once_with(mock_run_ctx)
+        workflow._execute_steps.assert_called_once_with(mock_run_ctx, True, ())
 
     @pytest.mark.asyncio
     @patch("gavel_ai.core.workflows.oneshot.configure_run_telemetry")
@@ -290,6 +290,7 @@ class TestOneShotWorkflow:
         """_execute_steps creates all four workflow steps."""
         mock_eval_ctx = MagicMock()
         mock_eval_ctx.eval_name = "test_eval"
+        mock_eval_ctx.eval_config.read.return_value.gates = None
 
         # Mock step instances
         mock_validator = MagicMock()
@@ -338,6 +339,7 @@ class TestOneShotWorkflow:
         """_execute_steps executes steps in correct order."""
         mock_eval_ctx = MagicMock()
         mock_eval_ctx.eval_name = "test_eval"
+        mock_eval_ctx.eval_config.read.return_value.gates = None
 
         execution_order = []
 

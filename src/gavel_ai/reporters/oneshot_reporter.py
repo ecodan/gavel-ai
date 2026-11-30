@@ -8,9 +8,7 @@ Treats OneShot as a conversation of length 1.
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-INPUT_COLLAPSE_THRESHOLD: int = 200
-RESPONSE_TRUNCATE_THRESHOLD: int = 500
-
+from gavel_ai.core.run_stats import JudgeStats, PairedComparison, RunStats
 from gavel_ai.models.runtime import (
     DeterministicRunResult,
     ReportData,
@@ -20,6 +18,92 @@ from gavel_ai.models.runtime import (
     VariantResult,
 )
 from gavel_ai.reporters.jinja_reporter import Jinja2Reporter
+
+INPUT_COLLAPSE_THRESHOLD: int = 200
+RESPONSE_TRUNCATE_THRESHOLD: int = 500
+
+# verdict -> (CSS class, glyph, words); color is never the only signal
+VERDICT_CHIPS: Dict[str, Tuple[str, str, str]] = {
+    "improved": ("improved", "\u25b2", "improved"),
+    "regressed": ("regressed", "\u25bc", "regressed"),
+    "no_significant_change": ("neutral", "=", "no significant change"),
+    "insufficient_data": ("insufficient", "?", "insufficient data"),
+}
+
+
+def format_p(p: Optional[float]) -> str:
+    """Display form of a p-value: ``<0.001``, three decimals below 0.01, else two."""
+    if p is None:
+        return "n/a"
+    if p < 0.001:
+        return "<0.001"
+    return f"{p:.3f}" if p < 0.01 else f"{p:.2f}"
+
+
+def _signed(value: Optional[float]) -> str:
+    return "n/a" if value is None else f"{value:+.2f}"
+
+
+def comparison_row(c: PairedComparison) -> Dict[str, Any]:
+    """Display fields of one comparison for the ``#comparison`` table."""
+    css, glyph, words = VERDICT_CHIPS[c.verdict]
+    has_ci: bool = c.delta_ci_low is not None and c.delta_ci_high is not None
+    return {
+        "variant": c.candidate_variant,
+        "reference": c.baseline_variant,
+        "judge": c.judge_id,
+        "n_paired": c.n_paired,
+        "delta": _signed(c.delta),
+        "ci": f"[{_signed(c.delta_ci_low)}, {_signed(c.delta_ci_high)}]" if has_ci else "n/a",
+        "p_adjusted": format_p(c.p_adjusted),
+        "verdict": c.verdict,
+        "chip_class": css,
+        "chip_text": f"{glyph} {words}",
+        "higher_is_better": c.higher_is_better,
+    }
+
+
+def _cell(j: JudgeStats) -> Dict[str, Any]:
+    return {
+        "mean": j.mean,
+        "ci_low": j.ci_low,
+        "ci_high": j.ci_high,
+        "n": j.n_scenarios,
+        "n_errors": j.n_errors,
+    }
+
+
+def stats_context(run_stats: Optional[RunStats]) -> Dict[str, Any]:
+    """Template keys derived from ``RunStats`` (all empty when statistics are unavailable)."""
+    ctx: Dict[str, Any] = {
+        "has_stats": run_stats is not None,
+        "stat_cells": {},
+        "det_stat_cells": {},
+        "variant_errors": [],
+        "comparison_rows": [],
+        "reference_variant": None,
+        "ci_percent": 95,
+    }
+    if run_stats is None:
+        return ctx
+    for j in run_stats.judges:
+        target = "det_stat_cells" if j.population else "stat_cells"
+        ctx[target].setdefault(j.variant_id, {})[j.judge_id] = _cell(j)
+    ctx["variant_errors"] = [
+        {
+            "variant": v.variant_id,
+            "n_errors": v.n_errors,
+            "n_records": v.n_records,
+            "percent": f"{100.0 * v.error_rate:.1f}",
+        }
+        for v in run_stats.variants
+        if v.n_errors > 0
+    ]
+    ctx["comparison_rows"] = [comparison_row(c) for c in run_stats.comparisons]
+    if run_stats.comparisons:
+        ctx["reference_variant"] = run_stats.comparisons[0].baseline_variant
+    ctx["ci_percent"] = round(run_stats.stats_config.ci_level * 100, 1)
+    return ctx
 
 
 class OneShotReporter(Jinja2Reporter):
@@ -50,15 +134,16 @@ class OneShotReporter(Jinja2Reporter):
         run_id = get_val(run, "run_id", "unknown")
         title = get_val(run, "metadata", {}).get("eval_name", run_id)
 
-        # Build error set from raw_results: (scenario_id, variant_id) → has error
-        error_set: Set[Tuple[str, str]] = set()
+        # Build error set: (scenario_id, variant_id, trial) → the SUT call errored
+        error_set: Set[Tuple[str, str, int]] = set()
         raw_results = getattr(run, "raw_results", None) or []
-        for raw in raw_results:
+        for raw in [*raw_results, *(get_val(run, "results", []) or [])]:
             sid = raw.get("scenario_id") if isinstance(raw, dict) else getattr(raw, "scenario_id", None)
             vid = raw.get("variant_id") if isinstance(raw, dict) else getattr(raw, "variant_id", None)
             err = raw.get("error") if isinstance(raw, dict) else getattr(raw, "error", None)
+            trial_val = raw.get("trial", 0) if isinstance(raw, dict) else getattr(raw, "trial", 0)
             if sid and vid and err is not None:
-                error_set.add((sid, vid))
+                error_set.add((sid, vid, int(trial_val or 0)))
 
         # Build scenarios mapping
         scenario_map: Dict[str, ScenarioResult] = {}
@@ -81,6 +166,8 @@ class OneShotReporter(Jinja2Reporter):
         judge_counts: Dict[str, Dict[str, int]] = {}
         skipped_counts: Dict[str, Dict[str, int]] = {}
         performance_metrics: Dict[str, Dict[str, float]] = {}
+        # (scenario, variant) -> trial -> judgments, for the collapsed other-trials block
+        trial_judgments: Dict[Tuple[str, str], Dict[int, List[Dict[str, Any]]]] = {}
 
         # First pass: build scenario map and accumulate judge scores
         for result in results:
@@ -91,6 +178,7 @@ class OneShotReporter(Jinja2Reporter):
 
             scenario_id = get_val(result, "scenario_id", "unknown")
             variant_id = get_val(result, "variant_id", "unknown")
+            trial = int(get_val(result, "trial", 0) or 0)
             subject_id = get_val(result, "subject_id") or get_val(result, "test_subject", "default")
 
             if scenario_id not in scenario_map:
@@ -116,7 +204,7 @@ class OneShotReporter(Jinja2Reporter):
                 timestamp = datetime.now().isoformat()
 
             # Determine if this (scenario, variant) had a processor error
-            is_error = (scenario_id, variant_id) in error_set
+            is_error = (scenario_id, variant_id, trial) in error_set
 
             # Map judgments and accumulate scores
             judgments = []
@@ -125,6 +213,7 @@ class OneShotReporter(Jinja2Reporter):
                 j_score = get_val(j, "score", 0)
                 j_reasoning = get_val(j, "reasoning", "")
                 j_evidence = get_val(j, "evidence", "")
+                j_error = get_val(j, "error")
 
                 judgments.append({
                     "judge_id": j_id,
@@ -133,8 +222,8 @@ class OneShotReporter(Jinja2Reporter):
                     "evidence": j_evidence
                 })
 
-                if not is_error:
-                    # Accumulate score
+                if not is_error and j_error is None:
+                    # Accumulate score (every trial counts toward the summary mean)
                     if variant_id not in judge_sums:
                         judge_sums[variant_id] = {}
                     judge_sums[variant_id][j_id] = judge_sums[variant_id].get(j_id, 0.0) + float(j_score)
@@ -161,6 +250,18 @@ class OneShotReporter(Jinja2Reporter):
                     duration_ms=float(timing_ms or 0.0),
                 ))
 
+            trial_judgments.setdefault((scenario_id, variant_id), {})[trial] = [
+                {
+                    "judge_id": j["judge_id"],
+                    "score": j["score"],
+                    "error": get_val(jr, "error"),
+                }
+                for j, jr in zip(judgments, get_val(result, "judges", []), strict=True)
+            ]
+
+            # Per-scenario detail shows trial 0; the other trials only feed the summaries
+            if trial != 0 and variant_id in scenario_map[scenario_id].variants:
+                continue
             variant_result = VariantResult(
                 variant_id=variant_id,
                 turns=turns,
@@ -180,20 +281,22 @@ class OneShotReporter(Jinja2Reporter):
                 count = judge_counts.get(variant_id, {}).get(j_id, 1)
                 summary_metrics[variant_id][j_id] = total / count if count > 0 else 0.0
 
-        # Populate performance_metrics
-        variant_scenario_counts: Dict[str, int] = {}
+        # Populate performance_metrics from every record (all trials)
+        variant_counts: Dict[str, int] = {}
+        variant_time: Dict[str, float] = {}
         for result in results:
             vid = get_val(result, "variant_id", "unknown")
-            variant_scenario_counts[vid] = variant_scenario_counts.get(vid, 0) + 1
+            timing = get_val(result, "timing_ms")
+            if timing is None:
+                timing = (get_val(result, "metadata", {}) or {}).get("duration_ms", 0.0)
+            variant_counts[vid] = variant_counts.get(vid, 0) + 1
+            variant_time[vid] = variant_time.get(vid, 0.0) + float(timing or 0.0) / 1000.0
 
-        for variant, count in variant_scenario_counts.items():
-            total_timing = 0.0
-            for scenario in scenario_map.values():
-                if variant in scenario.variants:
-                    total_timing += scenario.variants[variant].timing.get("total_time", 0.0)
+        for variant, count in variant_counts.items():
+            total_timing = variant_time[variant]
             performance_metrics[variant] = {
                 "avg_turn_time": total_timing / count if count > 0 else 0.0,
-                "total_time": total_timing
+                "total_time": total_timing,
             }
 
         # Build scenarios_by_subject
@@ -208,11 +311,13 @@ class OneShotReporter(Jinja2Reporter):
         det_results: List[DeterministicRunResult] = []
         det_metrics = getattr(run, "deterministic_metrics", None)
         if det_metrics:
-            for v in det_metrics.values():
-                if isinstance(v, DeterministicRunResult):
-                    det_results.append(v)
-                elif isinstance(v, dict):
-                    det_results.append(DeterministicRunResult(**v))
+            # variant -> metric -> result
+            for per_variant in det_metrics.values():
+                for v in per_variant.values():
+                    if isinstance(v, DeterministicRunResult):
+                        det_results.append(v)
+                    elif isinstance(v, dict):
+                        det_results.append(DeterministicRunResult(**v))
 
         # Create ReportData object
         report_data = ReportData(
@@ -239,6 +344,7 @@ class OneShotReporter(Jinja2Reporter):
         run_metadata: Dict[str, Any] = getattr(run, "metadata", {}) or {}
         ctx["input_source"] = run_metadata.get("input_source", "")
         ctx["scenario_count"] = run_metadata.get("scenario_count", 0)
+        ctx["trials"] = int(run_metadata.get("trials", 1) or 1)
 
         # subject_names: prefer metadata, fall back to unique subjects from scenario map
         subject_names: List[str] = run_metadata.get("subject_names", [])
@@ -251,6 +357,17 @@ class OneShotReporter(Jinja2Reporter):
                     seen.add(subj)
                     subject_names.append(subj)
         ctx["subject_names"] = subject_names
+
+        other_trials: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
+        for (sid, vid), by_trial in trial_judgments.items():
+            shown: int = min(by_trial)
+            rest = [
+                {"trial": t, "judgments": by_trial[t]} for t in sorted(by_trial) if t != shown
+            ]
+            if rest:
+                other_trials.setdefault(sid, {})[vid] = rest
+        ctx["other_trials"] = other_trials
+        ctx.update(stats_context(getattr(run, "run_stats", None)))
 
         ctx["input_collapse_threshold"] = INPUT_COLLAPSE_THRESHOLD
         ctx["response_truncate_threshold"] = RESPONSE_TRUNCATE_THRESHOLD

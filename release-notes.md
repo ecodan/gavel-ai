@@ -1,5 +1,29 @@
 # Release Notes
 
+## 0.4.0
+
+Trustworthy scores: confidence intervals, trials, a scorer library, full classical-ML metrics, run comparison and CI gates.
+
+**Behavior changes (re-baseline your milestones after upgrading):**
+
+- **`model_parameters` now apply.** `temperature`, `max_tokens`, `seed`, ... from `agents.json` (agent-level overrides merged over the model's) are now passed to model calls in every workflow. They were previously ignored, so scores may shift.
+- **`variant_id` is the variant key.** Records carry the configured variant key as `variant_id` and the model version in the new `model_version` field (two variants on one model used to collide). Reports show variant keys. Baselines from before this change are matched to variants by `model_version` in `compare` (with a warning) when unambiguous, otherwise listed as unmatched: re-run the baseline.
+- **Deterministic metrics are per variant.** Classifier/regression metrics are computed and reported per variant instead of pooled.
+- **Classifier labels are normalized.** Predicted and actual labels are compared after `strip().lower()`, so the metric agrees with the per-sample match column. The regression default `report_metric` is now `mean_absolute_error` (the old default, `accuracy`, was invalid).
+- **`results_judged.jsonl` is rewritten, not appended.** Every judge pass rewrites it atomically; re-judging no longer leaves duplicate entries. Readers collapse legacy duplicates to the last entry.
+- **New validation errors** (before any model call): a judge `type` that is not registered (previously a warning), duplicate entries in `variants`, duplicate judge ids, scorers whose scenarios lack an expected value, gate rules naming unknown judges/variants, and judge `criteria` placeholders (`{{key}}`) whose value differs across scenarios. Criteria are rendered once per run from the first scenario; the old behavior silently scored every scenario against the first scenario's values.
+- **Judge scores in `report.html`** show scenario-weighted means with `[CI] · n`, not record-weighted averages (identical when `trials` is 1 and nothing errored).
+- **New exit code 3** from `oneshot run`/`compare` when a gate fails. Exit 1 remains "gavel error".
+
+**New:**
+
+- `execution.trials`; `stats` config; `run_stats.json` with bootstrap CIs, pass rate, flakiness and paired variant comparisons; Scores and Variant comparison tables in the CLI.
+- Scorers `exact_match`, `contains`, `regex`, `json_valid`, `json_schema`, `text_similarity`; `type: "python"` judges and the `gavel_ai.judges` entry-point group; `gavel judges list`.
+- Classifier metrics `precision`, `recall`, `balanced_accuracy`, `mcc`, `cohen_kappa`, `roc_auc`, `log_loss`, `brier` (with `average`, `positive_label`, `probability_field`); regression metrics `root_mean_squared_error`, `median_absolute_error`, `mean_absolute_percentage_error`, `max_error`; per-class table and confusion matrix in the report.
+- `gavel oneshot compare` (`--baseline` run id, run-directory path, `milestone`, `previous`; `--json`, `--top`, `--fail-on-regression`, `--fail-under`, `--no-gates`) writing `compare_<baseline>.json/.md`.
+- `gates` config (`min_mean`, `max_mean`, `min_ci_low`, `min_pass_rate`, `max_regression`, `max_error_rate`), `gates.json`, `oneshot run --no-gates --fail-under JUDGE=VALUE`. See `docs/guides/gating-in-ci.md`.
+- New artifacts: `judge_specs.json`, `results_deterministic.json`, `run_stats.json`, `gates.json`, `compare_*`. `manifest.json` gains `trials` and `gavel_version`.
+
 ## 0.3.0
 
 - **Feature**: `gavel oneshot create --type external` now scaffolds *both* transport variants side by side instead of just HTTP: `scripts/sut_script_scaffold.py` (active, `test_subjects[0]`, `system_id: "sut-script"`) and `scripts/sut_http_scaffold.py` (inert placeholder, `system_id: "sut-http"`). Pick whichever fits your system by reordering `test_subjects` — no separate `closed-box` command group; closed-box remains a config-driven target inside `oneshot`. `--type` help text and validation now cover `local`/`in-situ`/`external` (previously undocumented and unvalidated).

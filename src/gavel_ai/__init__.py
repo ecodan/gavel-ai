@@ -5,7 +5,12 @@ This package provides a comprehensive evaluation platform for testing and compar
 across multiple providers (Claude, GPT, Gemini, Ollama) with DeepEval integration and Jinja2 reporting.
 """
 
-__version__ = "0.1.0"
+from importlib.metadata import PackageNotFoundError, version
+
+try:
+    __version__ = version("gavel-ai")
+except PackageNotFoundError:  # running from a source tree that is not installed
+    __version__ = "0.0.0+unknown"
 __author__ = "gavel-ai team"
 __description__ = "Evaluation framework for LLM outputs"
 

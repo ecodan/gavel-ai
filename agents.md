@@ -8,9 +8,9 @@
 gavel-ai/
 ├── src/gavel_ai/
 │   ├── cli/              # Command orchestration (oneshot, conversational, autotune)
-│   ├── core/             # Models, step base class, retry logic, exceptions
+│   ├── core/             # Models, steps, retry logic, exceptions; score_table, run_stats, compare, baselines, gates
 │   ├── processors/       # OneShot and Conversational execution
-│   ├── judges/           # Judge adapters (GEval, DeepEval)
+│   ├── judges/           # Judge adapters (DeepEval), scorers, python/plugin judges, deterministic metrics
 │   ├── reporters/        # Jinja2 report generation (HTML, Markdown)
 │   ├── storage/          # Filesystem JSONL persistence
 │   ├── providers/        # Pydantic-AI provider factory

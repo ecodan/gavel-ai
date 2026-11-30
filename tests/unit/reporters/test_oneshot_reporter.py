@@ -243,7 +243,7 @@ async def test_deterministic_section_rendered(reporter_config):
 
     run = MockRun()
     run.raw_results = []
-    run.deterministic_metrics = {
+    run.deterministic_metrics = {"v1": {
         "label_accuracy": DeterministicRunResult(
             metric_name="label_accuracy",
             judge_type="classifier",
@@ -258,7 +258,7 @@ async def test_deterministic_section_rendered(reporter_config):
                 ),
             ],
         )
-    }
+    }}
     reporter = OneShotReporter(reporter_config)
     html = await reporter.generate(run, "oneshot.html")
 
@@ -382,3 +382,75 @@ async def test_build_context_thresholds_present(reporter_config):
     assert ctx["response_truncate_threshold"] == RESPONSE_TRUNCATE_THRESHOLD
     assert ctx["input_collapse_threshold"] == 200
     assert ctx["response_truncate_threshold"] == 500
+
+
+def test_trials_summary_uses_all_records_detail_uses_trial_zero(reporter_config):
+    """Summary means average every trial; the per-scenario cell shows trial 0 only."""
+    from gavel_ai.reporters.oneshot_reporter import OneShotReporter
+    from gavel_ai.reporters.report_input import ReportInput
+
+    def entry(trial: int, score: float, output: str) -> dict:
+        return {
+            "scenario_id": "s1", "variant_id": "v1", "trial": trial, "test_subject": "p",
+            "processor_output": output, "timing_ms": 1000, "error": None,
+            "timestamp": "2026-01-01T00:00:00+00:00",
+            "judges": [{"judge_id": "j", "score": score, "reasoning": "", "evidence": None}],
+        }
+
+    run = ReportInput(
+        metadata={"eval_name": "e"},
+        results=[entry(0, 0.2, "first"), entry(1, 0.8, "second"), entry(2, 0.8, "third")],
+    )
+    ctx = OneShotReporter(reporter_config)._build_context(run)
+    assert ctx["summary_metrics"]["v1"]["j"] == pytest.approx(0.6)
+    variant = ctx["scenarios"][0]["variants"]["v1"]
+    assert variant["output"] == "first"
+    assert ctx["performance_metrics"]["v1"]["total_time"] == pytest.approx(3.0)
+
+
+def _classifier_html_run(n_labels: int) -> Any:
+    from gavel_ai.judges.deterministic_metric import ClassifierMetric
+    from gavel_ai.models.config import JudgeConfig
+    from gavel_ai.models.runtime import Scenario
+    import json
+
+    metric = ClassifierMetric(
+        JudgeConfig(
+            name="intent",
+            type="classifier",
+            config={"prediction_field": "label", "actual_field": "gold"},
+        )
+    )
+    labels = [f"lab{i:02d}" for i in range(n_labels)]
+    for i, gold in enumerate(labels):
+        pred = gold if i % 3 else labels[(i + 1) % n_labels]
+        metric.evaluate_sample(
+            f"s{i}", json.dumps({"label": pred}), Scenario(id=f"s{i}", input={"gold": gold})
+        )
+    run = MockRun()
+    run.raw_results = []
+    result = metric.compute()
+    result.variant_id = "v1"
+    run.deterministic_metrics = {"v1": {"intent": result}}
+    return run
+
+
+@pytest.mark.asyncio
+async def test_classifier_details_partial_small(reporter_config):
+    from gavel_ai.reporters.oneshot_reporter import OneShotReporter
+
+    html = await OneShotReporter(reporter_config).generate(_classifier_html_run(4), "oneshot.html")
+    assert "<details>" in html
+    assert "Per-class &amp; confusion matrix (4 labels)" in html
+    assert "Confusion matrix (rows = actual" in html
+    assert "top 10 confusions" not in html
+
+
+@pytest.mark.asyncio
+async def test_classifier_details_partial_many_labels(reporter_config):
+    from gavel_ai.reporters.oneshot_reporter import OneShotReporter
+
+    html = await OneShotReporter(reporter_config).generate(_classifier_html_run(25), "oneshot.html")
+    assert "Per-class &amp; confusion matrix (25 labels)" in html
+    assert "top 10 confusions" in html
+    assert "Confusion matrix (rows = actual" not in html

@@ -8,7 +8,7 @@ from typing import List, Optional
 import typer
 from dotenv import load_dotenv
 
-from gavel_ai.cli.commands import autotune, conv, oneshot, skill
+from gavel_ai.cli.commands import autotune, conv, judges, oneshot, skill
 from gavel_ai.log_config import get_application_logger
 from gavel_ai.telemetry import get_tracer
 
@@ -111,6 +111,7 @@ app.add_typer(oneshot.app, name="oneshot", help="OneShot evaluation workflow com
 app.add_typer(conv.app, name="conv", help="Conversational evaluation workflow commands (v2+)")
 app.add_typer(autotune.app, name="autotune", help="Autotune evaluation workflow commands")
 app.add_typer(skill.app, name="skill", help="Manage the gavel Claude Code skill")
+app.add_typer(judges.app, name="judges", help="Inspect registered judge types")
 
 
 if __name__ == "__main__":

@@ -78,6 +78,13 @@ class JudgeConfig(BaseModel):
         description="Wire-format adapter identifier for external judge transport",
     )
 
+    @property
+    def judge_id(self) -> str:
+        """Id written on this judge's records: ``system_id or name`` for external judges."""
+        if self.protocol in ("http", "script"):
+            return self.system_id or self.name
+        return self.name
+
     @model_validator(mode="after")
     def validate_external_judge_protocol_config(self) -> "JudgeConfig":
         """Validate protocol-specific config sub-shape for external judge configs."""
@@ -143,6 +150,79 @@ class ExecutionConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")  # Forward compatible
 
     max_concurrent: int = Field(5, description="Maximum concurrent executions")
+    trials: int = Field(
+        1, ge=1, le=100, description="Independent executions of each (scenario, variant) pair"
+    )
+
+
+class StatsConfig(BaseModel):
+    """Statistics settings for scores, confidence intervals and variant comparisons."""
+
+    # A misspelled ci_level must not silently become the default.
+    model_config = ConfigDict(extra="forbid")
+
+    ci_level: float = Field(0.95, gt=0.5, lt=1.0, description="Confidence level of intervals")
+    bootstrap_samples: int = Field(2000, ge=100, le=100_000)
+    population_bootstrap_samples: int = Field(
+        1000, ge=100, le=100_000, description="Resamples for population metrics (f1, mae, ...)"
+    )
+    permutation_samples: int = Field(10_000, ge=100, le=1_000_000)
+    seed: int = 0
+    alpha: float = Field(0.05, gt=0.0, lt=0.5)
+    min_effect: float = Field(0.0, ge=0.0, description="Smallest |delta| that can be a verdict")
+    reference_variant: Optional[str] = Field(
+        None, description="Variant others are compared with (default: variants[0])"
+    )
+    low_power_scenarios: int = Field(20, ge=2, description="Below this n, show a low-power note")
+
+
+GATE_CONDITIONS = ("min_mean", "max_mean", "min_ci_low", "min_pass_rate", "max_regression")
+
+
+class GateRule(BaseModel):
+    """One CI gate: exactly one condition on a judge (and optionally one variant)."""
+
+    # A misspelled condition (min_mena) must fail loudly rather than silently disable a gate.
+    model_config = ConfigDict(extra="forbid")
+
+    judge: str = Field(..., description='Judge id; "*" is allowed only with max_regression')
+    variant: Optional[str] = Field(None, description="Variant key (default: every variant)")
+    min_mean: Optional[float] = None
+    max_mean: Optional[float] = None
+    min_ci_low: Optional[float] = None
+    min_pass_rate: Optional[float] = Field(None, ge=0.0, le=1.0)
+    max_regression: Optional[float] = Field(None, ge=0.0)
+    require_significance: bool = Field(
+        True, description="max_regression fails only when the drop is statistically significant"
+    )
+
+    @model_validator(mode="after")
+    def exactly_one_condition(self) -> "GateRule":
+        """Exactly one condition; ``*`` only with ``max_regression``."""
+        set_conditions: List[str] = [name for name in GATE_CONDITIONS if getattr(self, name) is not None]
+        if len(set_conditions) != 1:
+            raise ValueError(
+                "set exactly one of " + ", ".join(GATE_CONDITIONS)
+                + (f" (got {', '.join(set_conditions)})" if set_conditions else " (got none)")
+            )
+        if self.judge == "*" and set_conditions[0] != "max_regression":
+            raise ValueError('judge "*" is only allowed with max_regression')
+        return self
+
+
+class GatesConfig(BaseModel):
+    """CI gates evaluated after a run; a failing gate makes ``oneshot run`` exit 3."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    baseline: str = Field(
+        "milestone", description='run id, run-directory path, "milestone" or "previous"'
+    )
+    on_missing_baseline: Literal["skip", "fail"] = "skip"
+    max_error_rate: Optional[float] = Field(
+        None, ge=0.0, le=1.0, description="Maximum per-variant system-under-test error rate"
+    )
+    rules: List[GateRule] = Field(default_factory=list)
 
 
 class AsyncConfig(BaseModel):
@@ -377,6 +457,10 @@ class EvalConfig(BaseModel):
     tuning: Optional[TuningConfig] = Field(
         None, description="Autotune optimization configuration (required when workflow_type='autotune')"
     )
+    stats: StatsConfig = Field(
+        default_factory=StatsConfig, description="Statistics settings (CIs, comparisons)"
+    )
+    gates: Optional[GatesConfig] = Field(None, description="CI gates (exit code 3 on failure)")
 
     @model_validator(mode="after")
     def validate_test_subject_type(self) -> "EvalConfig":
@@ -407,6 +491,11 @@ class EvalConfig(BaseModel):
                 "Add 'conversational' section with turn_generator configuration"
             )
         return self
+
+
+def get_trials(eval_config: "EvalConfig") -> int:
+    """Number of trials per (scenario, variant); 1 when ``execution`` is not configured."""
+    return eval_config.execution.trials if eval_config.execution else 1
 
 
 class AgentConfig(BaseModel):

@@ -25,6 +25,10 @@ Root evaluation configuration. Located at `config/eval_config.json` within the e
 | `async` | `AsyncConfig \| null` | `null` | Async worker pool settings |
 | `conversational` | `ConversationalConfig \| null` | `null` | Required when `workflow_type = "conversational"` |
 | `tuning` | `TuningConfig \| null` | `null` | Required when `workflow_type = "autotune"` — see below |
+| `stats` | `StatsConfig` | all defaults | Statistics settings (confidence intervals, comparisons) — see below |
+| `gates` | `GatesConfig \| null` | `null` | CI gates: a failing gate makes `gavel oneshot run` exit 3 — see below |
+
+Unknown top-level keys are ignored with a WARNING that suggests the closest known key (`eval_config.json: unknown key 'gate' is ignored. Did you mean 'gates'?`). `stats` and `gates` (and each gate rule) are stricter: an unknown key inside them is a validation error, because a misspelled gate must not silently disable a CI check.
 
 ### TestSubject
 
@@ -68,6 +72,82 @@ with `judges: []`.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `max_concurrent` | `integer` | `5` | Maximum concurrent scenario executions |
+| `trials` | `integer` | `1` | Independent executions of every (scenario, variant) pair, 1-100. Each record carries a `trial` index (0-based). With no `execution` block a run uses one trial. |
+
+When `trials > 1` and a variant's merged `model_parameters` contain `seed`, validation logs a WARNING: trials may return identical samples.
+
+#### Validation rules (`ValidatorStep`)
+
+These fail the run with a `ConfigError` before any model call:
+
+- `variants` must not list the same entry twice (variant keys identify records).
+- Judge ids must be unique across every `test_subjects[].judges[]` entry. A judge's id is its `name`; for an external judge (`protocol` set) it is `system_id` or, if absent, `name`.
+
+### StatsConfig
+
+Settings for `run_stats.json`, the report's `mean [CI] · n` cells and the variant comparison. Unknown keys are rejected (a misspelled `ci_level` must not silently fall back to the default).
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `ci_level` | `float` | `0.95` | Confidence level of intervals, in (0.5, 1) |
+| `bootstrap_samples` | `integer` | `2000` | Bootstrap resamples for per-record judges, 100-100000 |
+| `population_bootstrap_samples` | `integer` | `1000` | Resamples for population metrics (f1, MAE, ...) and their comparisons, 100-100000. Each resample recomputes the metric, so this is smaller |
+| `permutation_samples` | `integer` | `10000` | Sign-flip permutations per comparison (exact enumeration when 12 or fewer paired scenarios), 100-1000000 |
+| `seed` | `integer` | `0` | Base seed; every cell derives its own stream, so results do not depend on computation order |
+| `alpha` | `float` | `0.05` | Significance level of verdicts, in (0, 0.5) |
+| `min_effect` | `float` | `0.0` | Smallest absolute delta that can be called `improved` / `regressed` |
+| `reference_variant` | `string \| null` | `variants[0]` | Variant every other variant is compared with. Must be one of `variants` (validation fails otherwise) |
+| `low_power_scenarios` | `integer` | `20` | Below this many scenarios, `run` and `analyze` print a low-power note |
+
+```json
+"stats": {"ci_level": 0.9, "reference_variant": "sonnet", "min_effect": 0.02}
+```
+
+Method: scenarios are the resampling unit (a scenario's score is the mean over its non-errored trials); intervals are percentile bootstraps; p-values come from a paired sign-flip permutation test and are Holm-adjusted across judges within one variant pair. See [schema-outputs.md](schema-outputs.md#run_statsjson).
+
+### GatesConfig
+
+CI gates, evaluated after the report by `gavel oneshot run` (and by `gavel oneshot compare`). Unknown keys are rejected. See [Gating in CI](../guides/gating-in-ci.md).
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `baseline` | `string` | `"milestone"` | Baseline for `max_regression` rules: a run id, a run-directory path (relative to the eval directory, or absolute), `"milestone"` (the newest run marked with `gavel oneshot milestone`) or `"previous"` (the run before this one, ordered by run id) |
+| `on_missing_baseline` | `"skip" \| "fail"` | `"skip"` | What `max_regression` rules do when no baseline resolves: `skip` (the rule is `SKIP`, the run can still pass) or `fail` |
+| `max_error_rate` | `float \| null` | `null` | Fail any variant whose system-under-test error rate (errored records / records) exceeds this, 0-1. Adds one row per variant |
+| `rules` | `GateRule[]` | `[]` | See below |
+
+### GateRule
+
+Each rule sets **exactly one** condition. `variant` limits a rule to one variant (default: every variant).
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `judge` | `string` | required | Judge id (`name`; `system_id` for external judges). `"*"` (every judge) is allowed only with `max_regression` |
+| `variant` | `string \| null` | `null` | Variant key; must be one of `variants` |
+| `min_mean` | `float` | | Fail when the mean score is below this |
+| `max_mean` | `float` | | Fail when the mean score is above this |
+| `min_ci_low` | `float` | | Fail when the lower bound of the confidence interval is below this (fails closed with fewer than 2 scenarios) |
+| `min_pass_rate` | `float` (0-1) | | Fail when the share of passing scenarios is below this. The judge needs an effective threshold |
+| `max_regression` | `float` (>= 0) | | Fail when the score is worse than the baseline's by more than this (direction-aware: a rise of a lower-is-better metric is a regression) |
+| `require_significance` | `boolean` | `true` | `max_regression` only: fail only when the drop is also statistically significant (`p_value < stats.alpha`) |
+
+`max_regression` uses the **unadjusted** `p_value` of the paired comparison, so a gate on one judge does not depend on how many other judges are configured. When a regression rule passes but the comparison's minimum detectable effect exceeds the limit, the row carries an `underpowered` note: the run could not have detected a regression of that size. Gates fail closed: missing statistics, a missing confidence interval or an uncomputable comparison fail the rule.
+
+`ValidatorStep` rejects, before any model call: a rule naming a judge or variant that is not configured, a rule with zero or several conditions, `judge: "*"` with an absolute condition, and `min_pass_rate` on a judge with no effective threshold. Messages carry the JSON path (`gates.rules[2].judge: unknown judge 'x'`).
+
+```json
+"gates": {
+  "baseline": "milestone",
+  "on_missing_baseline": "skip",
+  "max_error_rate": 0.02,
+  "rules": [
+    {"judge": "correctness", "min_mean": 0.80},
+    {"judge": "*", "max_regression": 0.02}
+  ]
+}
+```
+
+`gavel oneshot run --fail-under correctness=0.8` adds a `min_mean` rule for one run; `--no-gates` skips gate evaluation entirely.
 
 ### AsyncConfig
 
@@ -244,6 +324,89 @@ Judges are configured inline within `test_subjects[].judges[]` in `eval_config.j
 | `deepeval.turn_relevancy` | `TurnRelevancyMetric` | Conversational turn-level relevancy |
 | `classifier` | `ClassifierMetric` | Deterministic; requires `prediction_field`, `actual_field` |
 | `regression` | `RegressionMetric` | Deterministic; requires `prediction_field`, `actual_field` |
+| `exact_match` | `ExactMatchScorer` | Scorer; needs an expected value; default threshold 1.0 |
+| `contains` | `ContainsScorer` | Scorer; `values` or the expected value; default threshold 1.0 |
+| `regex` | `RegexScorer` | Scorer; requires `pattern`; default threshold 1.0 |
+| `json_valid` | `JsonValidScorer` | Scorer; output parses as JSON; default threshold 1.0 |
+| `json_schema` | `JsonSchemaScorer` | Scorer; requires `schema` or `schema_path`; default threshold 1.0 |
+| `text_similarity` | `TextSimilarityScorer` | Scorer; needs an expected value; no default threshold |
+| `python` | `PythonJudge` | Plugin; requires `callable` (see "Custom judges") |
+| `<namespace>.<name>` | (entry point) | Plugin type from the `gavel_ai.judges` entry-point group |
+
+Run `gavel judges list` (or `--json`) to print every registered type with its kind (`llm`, `scorer`,
+`deterministic`, `plugin`), source (`built-in` or the distribution name/version), and a table of
+rejected plugins with the reason.
+
+### Scorer config
+
+Scorers run without network or LLM calls and never need a `model`. They score 0.0 (with reasoning)
+on bad output and never raise on it; bad config raises `ConfigError` at construction.
+
+Common keys (all scorers):
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `output_field` | `string` | none | Dot path into JSON output; score that field instead of the raw text. A missing field scores 0.0 |
+| `expected_field` | `string` | none | Dot path into the scenario for the expected value |
+
+Expected value order: `expected_field` -> `scenarios.field_mapping.expected_output` -> `expected_output`
+-> `expected` -> `expected_behavior`. Scorers that need an expected value (`exact_match`,
+`text_similarity`, and `contains` without `values`) fail validation with a `ConfigError` listing the scenario ids
+that have none (`preflight`). If a scorer still meets a missing expected value at evaluate time it scores 0.0
+with reasoning `"no expected value ..."`.
+
+| Type | Key | Default | Description |
+|------|-----|---------|-------------|
+| `exact_match` | `case_sensitive` | `false` | Compare case-sensitively |
+| | `strip` | `true` | Strip surrounding whitespace first |
+| | `normalize_whitespace` | `false` | Collapse runs of whitespace |
+| `contains` | `values` | none | Strings to look for (else the expected value) |
+| | `mode` | `"any"` | `any` or `all` |
+| | `case_sensitive` | `false` | |
+| `regex` | `pattern` | required | Compiled at construction |
+| | `flags` | none | Names (`IGNORECASE`, `"IGNORECASE\|MULTILINE"`) or letters (`"im"`), string or list |
+| | `match` | `"search"` | `search` or `fullmatch` |
+| | `must_match` | `true` | `false` inverts the score |
+| | | | Input is truncated to 1 MB |
+| `json_valid` | `extract` | `false` | First pull a fenced/embedded JSON block |
+| `json_schema` | `schema` | | Inline JSON Schema (exactly one of `schema`/`schema_path`) |
+| | `schema_path` | | File relative to the eval dir; confined to it (`ConfigError` otherwise). Remote `$ref`s are never fetched |
+| | `extract` | `true` | First pull a fenced/embedded JSON block. Reasoning lists up to 3 errors with their JSON path |
+| `text_similarity` | `method` | `"ratio"` | `ratio` (difflib) or `token_f1` (SQuAD-style) |
+
+### Custom judges (python & entry points)
+
+`type: "python"` loads `config.callable`, one of:
+
+- `"path/to/file.py:name"`: resolved against the eval directory and confined to it. The file is imported under
+  `gavel_user_judges.<sha1(path)[:10]>` once per process.
+- `"package.module:name"`: any importable module.
+
+`name` is either a function `(scenario, output, config)` (sync or async) returning a `float`, a `dict`
+(`JudgeResult` fields) or a `JudgeResult`, or a `Judge` subclass, which receives the `JudgeConfig` and runs
+its own `evaluate` (and `preflight`, if defined). Scores outside `[0, 1]` raise `JudgeError`; they are never clamped.
+`config` is the judge's `config` dict (including the injected `_gavel_eval_dir` and `field_mapping` keys).
+
+Installed packages register judge types via the `gavel_ai.judges` entry-point group
+(`acme.pii_leak = "acme_judges:PiiLeak"`). Entry-point types must contain a `.`, must load to a `Judge`
+subclass, and must be unique across distributions. Any violation (un-namespaced name, import error, non-`Judge`
+target, two distributions offering one name) is logged at ERROR and the type becomes unavailable; evals using it
+fail at run start with the reason, and other types are unaffected. `DeterministicMetric` plugins are not supported.
+
+**Trust boundary:** plugin and `python` judge code runs in-process with full privileges, the same boundary as
+`protocol: "script"` SUTs. Only run evals and install packages you trust.
+
+### Reserved config keys
+
+Before a judge runs, gavel injects these keys into `config` of every in-process judge (all types except external `protocol` judges). They are reserved: do not set them yourself, and they are excluded from the judge's `config_hash`.
+
+| Key | Source | Purpose |
+|-----|--------|---------|
+| `_gavel_eval_dir` | the eval directory (absolute path) | Lets judges resolve and confine files they reference (schemas, plugins) |
+| `field_mapping` | `scenarios.field_mapping`, when set | Where the judge finds input / expected / actual values |
+| `model`, `model_family`, `api_key`, `base_url` | resolved from `agents.json` when the judge names a model | Existing model-resolution keys |
+
+Judge preparation works on copies of the configuration; the objects loaded from `eval_config.json` are never modified. Judge classes may define an optional `preflight(scenarios)` method; `ValidatorStep` and the judge runner call it before any model call, and a `ConfigError` from it fails the run with the offending scenario ids (for example, `deepeval.geval` requires an expected output on every scenario).
 
 ### Markdown Judge Config Format
 
@@ -274,14 +437,21 @@ Missing sections are silently ignored. Parsed values are merged into the judge c
 - `metadata` keys are merged in: `{{metadata_key}}`
 - Unknown placeholders pass through unchanged.
 
+A judge's criteria are rendered **once per run, from the first scenario**: a judge is constructed once and every scenario is scored against that single rendered text. A placeholder whose value differs between scenarios would therefore silently score every scenario against the first scenario's value, so `ValidatorStep` rejects it with an error (`placeholder(s) differ across scenarios ... but criteria are rendered once per judge`) before any model call. Use a placeholder only for values that are the same in every scenario, or use `scenarios.field_mapping` / the judge's per-scenario inputs (`expected_output`, `context`) for values that vary.
+
 ### ClassifierMetric config
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `prediction_field` | `string` | `"prediction"` | Dot-notation path in JSON processor output |
 | `actual_field` | `string` | `"actual"` | Dot-notation path in scenario (input dict or scenario fields) |
-| `report_metric` | `string` | `"accuracy"` | scikit-learn metric: `"accuracy"`, `"f1"`, `"fbeta"` |
+| `report_metric` | `string` | `"accuracy"` | `accuracy`, `f1`, `fbeta`, `precision`, `recall`, `balanced_accuracy`, `mcc`, `cohen_kappa`, `roc_auc`, `log_loss`, `brier` |
+| `average` | `string` | `"weighted"` | `weighted`, `macro` or `micro`; applies to `f1`, `fbeta`, `precision`, `recall` |
 | `beta` | `float` | `1.0` | Beta for fbeta; required when `report_metric = "fbeta"` |
+| `probability_field` | `string` | none | Dot path to the predicted probability in the output: a scalar in [0, 1] (probability of `positive_label`) or an object `{label: probability}` (multiclass, one-vs-rest). Required by `roc_auc`, `log_loss`, `brier`; samples with a missing or invalid probability are skipped (`skip_reason` contains `probability`) |
+| `positive_label` | `string` | none | Positive class for scalar probabilities (compared after `strip().lower()`) |
+
+Labels are normalized (`strip().lower()`) before scoring. Direction: `log_loss` and `brier` are lower-is-better; every other classifier metric is higher-is-better. `average`, `beta` (fbeta only) and `positive_label` are recorded in `judge_specs.json` `metric_params`.
 
 ### RegressionMetric config
 
@@ -289,4 +459,4 @@ Missing sections are silently ignored. Parsed values are merged into the judge c
 |-------|------|---------|-------------|
 | `prediction_field` | `string` | `"prediction"` | Dot-notation path in JSON processor output |
 | `actual_field` | `string` | `"actual"` | Dot-notation path in scenario |
-| `report_metric` | `string` | `"accuracy"` | scikit-learn metric: `"mean_absolute_error"`, `"mean_squared_error"`, `"r2_score"` |
+| `report_metric` | `string` | `"mean_absolute_error"` | `mean_absolute_error`, `mean_squared_error`, `root_mean_squared_error`, `median_absolute_error`, `mean_absolute_percentage_error`, `max_error` (all lower-is-better), `r2_score` (higher-is-better) |

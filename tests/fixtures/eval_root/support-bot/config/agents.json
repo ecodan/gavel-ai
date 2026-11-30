@@ -1,0 +1,26 @@
+{
+  "_models": {
+    "haiku": {
+      "model_provider": "anthropic",
+      "model_family": "claude",
+      "model_version": "claude-haiku-4-5",
+      "model_parameters": {
+        "temperature": 0.0
+      },
+      "provider_auth": {
+        "api_key": "{{ANTHROPIC_API_KEY}}"
+      }
+    },
+    "sonnet": {
+      "model_provider": "anthropic",
+      "model_family": "claude",
+      "model_version": "claude-sonnet-4-5",
+      "model_parameters": {
+        "temperature": 0.0
+      },
+      "provider_auth": {
+        "api_key": "{{ANTHROPIC_API_KEY}}"
+      }
+    }
+  }
+}

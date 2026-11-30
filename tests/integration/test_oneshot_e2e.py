@@ -34,7 +34,7 @@ def mock_llm():
     """Mock the LLM provider call to avoid network requests during integration."""
     # Save registry state before adding test-specific entries
     saved_registry: dict = dict(JudgeRegistry._registry)
-    JudgeRegistry.register("exact_match", DummyExactMatchJudge)
+    JudgeRegistry.register("dummy.exact_match", DummyExactMatchJudge)
 
     with patch("gavel_ai.providers.factory.ProviderFactory.call_agent", new_callable=AsyncMock) as mock_agent:
         mock_agent.return_value = ProviderResult(
@@ -46,6 +46,7 @@ def mock_llm():
     # Restore registry to its pre-fixture state instead of clearing everything
     JudgeRegistry._registry.clear()
     JudgeRegistry._registry.update(saved_registry)
+    JudgeRegistry._sources.pop("dummy.exact_match", None)
 
 
 def test_oneshot_full_lifecycle(monkeypatch, tmp_path, mock_llm, capsys):
@@ -71,7 +72,7 @@ def test_oneshot_full_lifecycle(monkeypatch, tmp_path, mock_llm, capsys):
         # Replace default judge to avoid actual LLM calls during integration test
         with open(eval_dir / "config" / "eval_config.json", "r") as f:
             config = json.load(f)
-        config["test_subjects"][0]["judges"] = [{"name": "exact_match", "type": "exact_match"}]
+        config["test_subjects"][0]["judges"] = [{"name": "exact_match", "type": "dummy.exact_match"}]
         with open(eval_dir / "config" / "eval_config.json", "w") as f:
             json.dump(config, f)
 

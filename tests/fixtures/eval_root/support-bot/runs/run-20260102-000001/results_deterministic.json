@@ -1,0 +1,187 @@
+{
+  "schema_version": 1,
+  "results": [
+    {
+      "metric_name": "label_acc",
+      "judge_type": "classifier",
+      "report_metric": "accuracy",
+      "population_score": 1.0,
+      "samples": [
+        {
+          "scenario_id": "s1",
+          "trial": 0,
+          "prediction": "yes",
+          "actual": "yes",
+          "match": true,
+          "raw_score": null,
+          "probability": null,
+          "skip_reason": null
+        },
+        {
+          "scenario_id": "s1",
+          "trial": 1,
+          "prediction": "yes",
+          "actual": "yes",
+          "match": true,
+          "raw_score": null,
+          "probability": null,
+          "skip_reason": null
+        },
+        {
+          "scenario_id": "s2",
+          "trial": 0,
+          "prediction": "no",
+          "actual": "no",
+          "match": true,
+          "raw_score": null,
+          "probability": null,
+          "skip_reason": null
+        },
+        {
+          "scenario_id": "s2",
+          "trial": 1,
+          "prediction": "no",
+          "actual": "no",
+          "match": true,
+          "raw_score": null,
+          "probability": null,
+          "skip_reason": null
+        },
+        {
+          "scenario_id": "s3",
+          "trial": 0,
+          "prediction": "yes",
+          "actual": "yes",
+          "match": true,
+          "raw_score": null,
+          "probability": null,
+          "skip_reason": null
+        },
+        {
+          "scenario_id": "s3",
+          "trial": 1,
+          "prediction": "yes",
+          "actual": "yes",
+          "match": true,
+          "raw_score": null,
+          "probability": null,
+          "skip_reason": null
+        },
+        {
+          "scenario_id": "s4",
+          "trial": 0,
+          "prediction": "no",
+          "actual": "no",
+          "match": true,
+          "raw_score": null,
+          "probability": null,
+          "skip_reason": null
+        },
+        {
+          "scenario_id": "s4",
+          "trial": 1,
+          "prediction": "no",
+          "actual": "no",
+          "match": true,
+          "raw_score": null,
+          "probability": null,
+          "skip_reason": null
+        }
+      ],
+      "variant_id": "haiku",
+      "higher_is_better": true,
+      "details": null
+    },
+    {
+      "metric_name": "label_acc",
+      "judge_type": "classifier",
+      "report_metric": "accuracy",
+      "population_score": 0.5714285714285714,
+      "samples": [
+        {
+          "scenario_id": "s1",
+          "trial": 0,
+          "prediction": "yes",
+          "actual": "yes",
+          "match": true,
+          "raw_score": null,
+          "probability": null,
+          "skip_reason": null
+        },
+        {
+          "scenario_id": "s1",
+          "trial": 1,
+          "prediction": "yes",
+          "actual": "yes",
+          "match": true,
+          "raw_score": null,
+          "probability": null,
+          "skip_reason": null
+        },
+        {
+          "scenario_id": "s2",
+          "trial": 0,
+          "prediction": "yes",
+          "actual": "no",
+          "match": false,
+          "raw_score": null,
+          "probability": null,
+          "skip_reason": null
+        },
+        {
+          "scenario_id": "s2",
+          "trial": 1,
+          "prediction": "yes",
+          "actual": "no",
+          "match": false,
+          "raw_score": null,
+          "probability": null,
+          "skip_reason": null
+        },
+        {
+          "scenario_id": "s3",
+          "trial": 0,
+          "prediction": "yes",
+          "actual": "yes",
+          "match": true,
+          "raw_score": null,
+          "probability": null,
+          "skip_reason": null
+        },
+        {
+          "scenario_id": "s3",
+          "trial": 1,
+          "prediction": "yes",
+          "actual": "yes",
+          "match": true,
+          "raw_score": null,
+          "probability": null,
+          "skip_reason": null
+        },
+        {
+          "scenario_id": "s4",
+          "trial": 0,
+          "prediction": "yes",
+          "actual": "no",
+          "match": false,
+          "raw_score": null,
+          "probability": null,
+          "skip_reason": null
+        },
+        {
+          "scenario_id": "s4",
+          "trial": 1,
+          "prediction": null,
+          "actual": null,
+          "match": null,
+          "raw_score": null,
+          "probability": null,
+          "skip_reason": "outputs is not a dict"
+        }
+      ],
+      "variant_id": "sonnet",
+      "higher_is_better": true,
+      "details": null
+    }
+  ]
+}

@@ -1,0 +1,88 @@
+{# Per-class table and confusion matrix for one classifier result; expects `result` in scope. #}
+{% set details = result.details %}
+{% if details and details.labels %}
+{% set max_matrix_labels = 20 %}
+<details>
+    <summary>Per-class &amp; confusion matrix ({{ details.labels|length }} labels)</summary>
+    <div style="overflow-x: auto;">
+    <table>
+        <thead>
+            <tr>
+                <th scope="col">Label</th>
+                <th scope="col">Precision</th>
+                <th scope="col">Recall</th>
+                <th scope="col">F1</th>
+                <th scope="col">Support</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for label in details.labels %}
+            {% set row = details.per_class[label] %}
+            <tr>
+                <td>{{ label }}</td>
+                <td>{{ "%.2f"|format(row.precision) }}</td>
+                <td>{{ "%.2f"|format(row.recall) }}</td>
+                <td>{{ "%.2f"|format(row.f1) }}</td>
+                <td>{{ row.support|int }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% if details.labels|length <= max_matrix_labels %}
+    <h4>Confusion matrix (rows = actual, columns = predicted)</h4>
+    <div style="overflow-x: auto;">
+    <table>
+        <thead>
+            <tr>
+                <th scope="col"></th>
+                {% for label in details.labels %}<th scope="col">{{ label }}</th>{% endfor %}
+            </tr>
+        </thead>
+        <tbody>
+            {% for actual in details.labels %}
+            {% set i = loop.index0 %}
+            {% set row_total = details.confusion_matrix[i]|sum %}
+            <tr>
+                <th scope="row">{{ actual }}</th>
+                {% for count in details.confusion_matrix[i] %}
+                {% set share = (count / row_total) if row_total else 0 %}
+                {% if count == 0 %}
+                <td style="text-align: center;">0</td>
+                {% elif loop.index0 == i %}
+                <td style="text-align: center; background: rgba(40, 167, 69, {{ "%.2f"|format(0.15 + 0.55 * share) }});">{{ count }}</td>
+                {% else %}
+                <td style="text-align: center; background: rgba(220, 53, 69, {{ "%.2f"|format(0.15 + 0.55 * share) }});">{{ count }}</td>
+                {% endif %}
+                {% endfor %}
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% else %}
+    {% set ns = namespace(pairs=[]) %}
+    {% for actual in details.labels %}
+    {% set i = loop.index0 %}
+    {% for predicted in details.labels %}
+    {% if loop.index0 != i and details.confusion_matrix[i][loop.index0] > 0 %}
+    {% set ns.pairs = ns.pairs + [{"actual": actual, "predicted": predicted, "count": details.confusion_matrix[i][loop.index0]}] %}
+    {% endif %}
+    {% endfor %}
+    {% endfor %}
+    <h4>Confusion matrix omitted ({{ details.labels|length }} labels): top 10 confusions</h4>
+    <table>
+        <thead>
+            <tr><th scope="col">Actual</th><th scope="col">Predicted</th><th scope="col">Count</th></tr>
+        </thead>
+        <tbody>
+            {% for pair in (ns.pairs|sort(attribute="count", reverse=true))[:10] %}
+            <tr><td>{{ pair.actual }}</td><td>{{ pair.predicted }}</td><td>{{ pair.count }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
+</details>
+{% elif result.samples and result.samples|rejectattr("skip_reason")|list|length == 0 %}
+<p class="na-note">No scorable samples ({{ result.samples|length }} skipped: {{ result.samples[0].skip_reason }}).</p>
+{% endif %}

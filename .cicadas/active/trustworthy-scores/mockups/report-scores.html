@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup: report scores</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 12px;
+         background: #f5f7fa; color: #333; font-size: 13px; line-height: 1.4; }
+  .container { max-width: 1400px; margin: 0 auto; background: #fff; border-radius: 6px;
+               box-shadow: 0 2px 8px rgba(0,0,0,.1); overflow: hidden; }
+  header { padding: 16px; background: linear-gradient(135deg, #2d6a4f 0%, #1b4332 100%); color: #fff; }
+  header h1 { font-size: 1.5em; margin-bottom: 6px; }
+  .header-meta { opacity: .9; font-size: .85em; }
+  .header-meta span { margin-right: 12px; }
+  .jump { padding: 6px 16px; background: #eef7f0; font-size: .85em; border-bottom: 1px solid #d8f3dc; }
+  .jump a { color: #1b4332; margin-right: 14px; text-decoration: none; }
+  .content { padding: 16px; }
+  h2 { color: #1b4332; margin: 20px 0 10px; padding-bottom: 6px; border-bottom: 2px solid #2d6a4f; font-size: 1.2em; }
+  h2:first-child { margin-top: 0; }
+  h3 { color: #2d6a4f; margin: 12px 0 6px; font-size: 1.05em; }
+  h4 { color: #40916c; margin: 12px 0 6px; font-size: .95em; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; border: 1px solid #ddd; font-size: 12px; }
+  th { background: #d8f3dc; padding: 6px 8px; text-align: left; font-weight: 600; border-bottom: 2px solid #95d5b2; color: #1b4332; }
+  td { padding: 6px 8px; border-bottom: 1px solid #ecf0f1; vertical-align: top; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .mean { font-weight: 600; font-size: 1.05em; }
+  .ci { display: block; color: #6b7280; font-size: .85em; }
+  .chip { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: .85em; font-weight: 600; white-space: nowrap; }
+  .chip.improved { color: #2d6a4f; background: #d8f3dc; }
+  .chip.regressed { color: #9d0208; background: #ffe5e5; }
+  .chip.neutral { color: #555; background: #eef0f2; }
+  .chip.insufficient { color: #7a5b00; background: #fff4d6; }
+  .note { color: #6b7280; font-size: .9em; margin: -8px 0 12px; }
+  details { border: 1px solid #ddd; border-radius: 4px; padding: 6px 10px; margin: 8px 0 16px; }
+  summary { cursor: pointer; color: #1b4332; font-weight: 600; }
+  .cm td { text-align: center; font-variant-numeric: tabular-nums; }
+  .cm .diag { background: #b7e4c7; }
+  .cm .off1 { background: #ffe5e5; }
+  .cm .off2 { background: #ffc9c9; }
+  .annot { background: #fffbe6; border-left: 3px solid #f0c000; padding: 6px 10px; margin: 0 0 12px; font-size: .85em; color: #5c4a00; }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>support-bot</h1>
+    <div class="header-meta"><span>Run run-20261128-140233</span><span>3 variants</span><span>trials: 3</span><span>40 scenarios</span></div>
+  </header>
+  <nav class="jump" aria-label="Sections"><a href="#summary">Summary</a><a href="#comparison">Variant comparison</a><a href="#performance">Performance</a><a href="#details">Details</a><a href="#deterministic">Deterministic</a></nav>
+
+  <div class="content">
+    <p class="annot">Mockup annotation: yellow boxes describe behavior and are not part of the real report.</p>
+
+    <section id="summary">
+      <h2>Eval Summary</h2>
+      <h4>LLM &amp; Scorer Judges</h4>
+      <div class="scroll"><table>
+        <thead><tr><th scope="col">Variant</th><th scope="col" class="num">correctness</th><th scope="col" class="num">tone</th><th scope="col" class="num">json_schema</th></tr></thead>
+        <tbody>
+          <tr><td><strong>haiku</strong> <span class="ci">reference</span></td>
+            <td class="num"><span class="mean">0.81</span><span class="ci">[0.77, 0.85] · n 40</span></td>
+            <td class="num"><span class="mean">0.92</span><span class="ci">[0.90, 0.94] · n 40</span></td>
+            <td class="num"><span class="mean">0.95</span><span class="ci">[0.88, 1.00] · n 40</span></td></tr>
+          <tr><td><strong>sonnet</strong></td>
+            <td class="num"><span class="mean">0.87</span><span class="ci">[0.84, 0.90] · n 40</span></td>
+            <td class="num"><span class="mean">0.93</span><span class="ci">[0.91, 0.95] · n 40</span></td>
+            <td class="num"><span class="mean">1.00</span><span class="ci">[1.00, 1.00] · n 40</span></td></tr>
+          <tr><td><strong>gpt-mini</strong></td>
+            <td class="num"><span class="mean">0.79</span><span class="ci">[0.74, 0.84] · n 39 (1 skipped)</span></td>
+            <td class="num"><span class="mean">0.90</span><span class="ci">[0.87, 0.93] · n 40</span></td>
+            <td class="num"><span class="mean">0.93</span><span class="ci">[0.85, 0.98] · n 40</span></td></tr>
+        </tbody>
+      </table></div>
+      <p class="note">Mean of per-scenario means across 3 trials; 95% cluster-bootstrap CI over scenarios. 4 scenarios flaky on correctness (haiku). gpt-mini: 3 of 120 records errored (2.5%) and are excluded from scores.</p>
+
+      <h4>Deterministic Metrics</h4>
+      <div class="scroll"><table>
+        <thead><tr><th scope="col">Metric</th><th scope="col">Type</th><th scope="col" class="num">haiku</th><th scope="col" class="num">sonnet</th><th scope="col" class="num">gpt-mini</th></tr></thead>
+        <tbody>
+          <tr><td>intent_f1 (macro)</td><td>classifier</td>
+            <td class="num"><span class="mean">0.742</span><span class="ci">[0.69, 0.79]</span></td>
+            <td class="num"><span class="mean">0.801</span><span class="ci">[0.76, 0.84]</span></td>
+            <td class="num"><span class="mean">0.713</span><span class="ci">[0.66, 0.77]</span></td></tr>
+          <tr><td>eta_mae <span class="ci">lower is better</span></td><td>regression</td>
+            <td class="num"><span class="mean">3.12</span><span class="ci">[2.70, 3.58]</span></td>
+            <td class="num"><span class="mean">2.48</span><span class="ci">[2.11, 2.90]</span></td>
+            <td class="num"><span class="mean">3.40</span><span class="ci">[2.93, 3.91]</span></td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="comparison">
+      <h2>Variant comparison</h2>
+      <p class="annot">Only rendered when ≥ 2 variants. Each variant is compared with the reference (stats.reference_variant, default variants[0]), paired by scenario. p-values Holm-adjusted across judges within each comparison. Direction-aware: lower MAE counts as improved.</p>
+      <div class="scroll"><table>
+        <thead><tr><th scope="col">Variant</th><th scope="col">Judge</th><th scope="col" class="num">Δ vs haiku</th><th scope="col" class="num">Δ 95% CI</th><th scope="col" class="num">p (adj)</th><th scope="col">Verdict</th></tr></thead>
+        <tbody>
+          <tr><td>sonnet</td><td>correctness</td><td class="num">+0.06</td><td class="num">[+0.03, +0.09]</td><td class="num">0.002</td><td><span class="chip improved">▲ improved</span></td></tr>
+          <tr><td>sonnet</td><td>tone</td><td class="num">+0.01</td><td class="num">[-0.01, +0.03]</td><td class="num">0.41</td><td><span class="chip neutral">= no significant change</span></td></tr>
+          <tr><td>sonnet</td><td>eta_mae</td><td class="num">-0.64</td><td class="num">[-1.02, -0.27]</td><td class="num">0.004</td><td><span class="chip improved">▲ improved</span></td></tr>
+          <tr><td>gpt-mini</td><td>correctness</td><td class="num">-0.02</td><td class="num">[-0.06, +0.02]</td><td class="num">0.38</td><td><span class="chip neutral">= no significant change</span></td></tr>
+          <tr><td>gpt-mini</td><td>json_schema</td><td class="num">-0.02</td><td class="num">[-0.08, +0.03]</td><td class="num">1.00</td><td><span class="chip neutral">= no significant change</span></td></tr>
+          <tr><td>gpt-mini</td><td>custom_rules</td><td class="num">n/a</td><td class="num">n/a</td><td class="num">n/a</td><td><span class="chip insufficient">? insufficient data</span></td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="deterministic">
+      <h2>Deterministic Judges</h2>
+      <h3>intent_f1 · sonnet</h3>
+      <details>
+        <summary>Per-class &amp; confusion matrix (4 labels)</summary>
+        <div class="scroll"><table>
+          <thead><tr><th scope="col">Label</th><th scope="col" class="num">Precision</th><th scope="col" class="num">Recall</th><th scope="col" class="num">F1</th><th scope="col" class="num">Support</th></tr></thead>
+          <tbody>
+            <tr><td>billing</td><td class="num">0.91</td><td class="num">0.88</td><td class="num">0.89</td><td class="num">34</td></tr>
+            <tr><td>refund</td><td class="num">0.72</td><td class="num">0.61</td><td class="num">0.66</td><td class="num">18</td></tr>
+            <tr><td>shipping</td><td class="num">0.85</td><td class="num">0.93</td><td class="num">0.89</td><td class="num">41</td></tr>
+            <tr><td>other</td><td class="num">0.70</td><td class="num">0.74</td><td class="num">0.72</td><td class="num">27</td></tr>
+          </tbody>
+        </table></div>
+        <h4>Confusion matrix (rows = actual, columns = predicted)</h4>
+        <div class="scroll"><table class="cm">
+          <thead><tr><th scope="col"></th><th scope="col">billing</th><th scope="col">refund</th><th scope="col">shipping</th><th scope="col">other</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">billing</th><td class="diag">30</td><td class="off1">2</td><td>0</td><td class="off1">2</td></tr>
+            <tr><th scope="row">refund</th><td class="off2">3</td><td class="diag">11</td><td>0</td><td class="off2">4</td></tr>
+            <tr><th scope="row">shipping</th><td>0</td><td class="off1">1</td><td class="diag">38</td><td class="off1">2</td></tr>
+            <tr><th scope="row">other</th><td>0</td><td class="off1">1</td><td class="off2">6</td><td class="diag">20</td></tr>
+          </tbody>
+        </table></div>
+      </details>
+      <p class="annot">This partial is _classifier_details.html (P5), included from oneshot.html by one line, so P2 and P5 don't conflict. More than 20 labels: the matrix becomes a "top 10 confusions" list.</p>
+    </section>
+  </div>
+</div>
+</body>
+</html>

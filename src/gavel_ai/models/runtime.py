@@ -322,6 +322,9 @@ class JudgeEvaluation(BaseModel):
     score: float = Field(..., ge=0.0, le=1.0, description="Score from 0.0-1.0")
     reasoning: Optional[str] = Field(None, description="Explanation of the score")
     evidence: Optional[str] = Field(None, description="Evidence supporting the score")
+    error: Optional[str] = Field(
+        None, description="Error reported by the judge (set for external judges that failed)"
+    )
 
 
 class EvaluationResult(BaseModel):
@@ -336,6 +339,7 @@ class EvaluationResult(BaseModel):
 
     scenario_id: str = Field(..., description="Scenario identifier")
     variant_id: str = Field(..., description="Model/agent variant identifier")
+    trial: int = Field(0, ge=0, description="Zero-based trial index within (scenario, variant)")
     subject_id: str = Field(..., description="Subject identifier (PUT or SUT)")
     scenario_input: Union[str, Dict[str, Any]] = Field(
         ..., description="Original scenario input for re-judging"
@@ -433,7 +437,13 @@ class OutputRecord(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     test_subject: str = Field(..., description="Test subject identifier (prompt name or system ID)")
-    variant_id: str = Field(..., description="Model variant ID used for execution")
+    variant_id: str = Field(
+        ..., description="Configured variant key (unique per entry of eval_config.variants)"
+    )
+    model_version: Optional[str] = Field(
+        None, description="Model version string the variant resolved to (informational)"
+    )
+    trial: int = Field(0, ge=0, description="Zero-based trial index within (scenario, variant)")
     scenario_id: str = Field(..., description="Scenario identifier")
     processor_output: str = Field(..., description="Raw output from processor/model")
     timing_ms: int = Field(..., ge=0, description="Execution time in milliseconds")
@@ -461,6 +471,7 @@ class JudgedRecord(BaseModel):
 
     test_subject: str = Field(..., description="Test subject identifier")
     variant_id: str = Field(..., description="Model variant ID")
+    trial: int = Field(0, ge=0, description="Zero-based trial index within (scenario, variant)")
     scenario_id: str = Field(..., description="Scenario identifier")
     judge_id: str = Field(..., description="Judge name from eval config")
     score: float = Field(..., ge=0.0, le=1.0, description="Score from 0.0-1.0 (normalized scale)")
@@ -519,11 +530,30 @@ class PerSampleDeterministicResult(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     scenario_id: str = Field(..., description="Scenario identifier")
+    trial: int = Field(0, ge=0, description="Zero-based trial index within (scenario, variant)")
+    probability: Optional[Any] = Field(
+        None, description="Predicted probability (scalar or per-class dict) for probability metrics"
+    )
     prediction: Optional[str] = Field(None, description="Extracted prediction value (str representation)")
     actual: Optional[str] = Field(None, description="Actual value from scenario (str representation)")
     match: Optional[bool] = Field(None, description="Whether prediction matched actual (classifier only)")
     raw_score: Optional[float] = Field(None, description="Signed error value (regression only)")
     skip_reason: Optional[str] = Field(None, description="Reason sample was skipped, or None if included")
+
+
+class ClassifierDetails(BaseModel):
+    """Per-class breakdown of a classifier metric (labels are normalized)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    labels: List[str] = Field(default_factory=list, description="Sorted normalized labels")
+    per_class: Dict[str, Dict[str, float]] = Field(
+        default_factory=dict, description="label -> {precision, recall, f1, support}"
+    )
+    confusion_matrix: List[List[int]] = Field(
+        default_factory=list, description="rows = actual, columns = predicted, in `labels` order"
+    )
+    average: Literal["weighted", "macro", "micro"] = "weighted"
 
 
 class DeterministicRunResult(BaseModel):
@@ -536,6 +566,11 @@ class DeterministicRunResult(BaseModel):
     report_metric: str = Field(..., description="scikit-learn metric name (e.g. 'accuracy', 'mean_absolute_error')")
     population_score: Optional[float] = Field(None, description="Aggregate metric score; None when all samples skipped")
     samples: List[PerSampleDeterministicResult] = Field(default_factory=list)
+    variant_id: Optional[str] = Field(None, description="Variant the metric was computed for")
+    higher_is_better: bool = Field(True, description="Direction of the metric (from METRIC_DIRECTION)")
+    details: Optional[ClassifierDetails] = Field(
+        None, description="Per-class details (classifier metrics only)"
+    )
 
 
 class ReportData(BaseModel):

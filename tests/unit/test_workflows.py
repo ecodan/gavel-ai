@@ -31,7 +31,7 @@ class TestStepPhase:
     def test_step_phase_iteration(self) -> None:
         """Test that StepPhase can be iterated."""
         phases = list(StepPhase)
-        assert len(phases) == 7
+        assert len(phases) == 8
 
 
 class TestValidationResult:

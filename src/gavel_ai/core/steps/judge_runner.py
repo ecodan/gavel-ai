@@ -14,19 +14,28 @@ Per Tech Spec 3.9: Extracted from run() lines 247-318.
 
 import json
 import logging
+import re
 from collections import defaultdict
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, cast
+from typing import Any, Dict, List, Optional, Tuple, cast
 
 from gavel_ai.core.contexts import RunContext
 from gavel_ai.core.exceptions import ConfigError, RunPolicyError
 from gavel_ai.core.issue_classifier import ExternalOutcome, classify_external_outcome
+from gavel_ai.core.judge_specs import build_judge_specs
 from gavel_ai.core.steps.base import Step, StepPhase
+from gavel_ai.judges._preflight import (  # noqa: F401  (re-exported for existing callers)
+    resolve_scenario_field as _resolve_scenario_field,
+)
+from gavel_ai.judges._preflight import (  # noqa: F401
+    validate_geval_expected_output as _validate_geval_expected_output,
+)
 from gavel_ai.judges.deterministic_metric import DeterministicMetric
 from gavel_ai.judges.judge_executor import JudgeExecutor
 from gavel_ai.judges.judge_registry import JudgeRegistry
-from gavel_ai.models.config import ScenarioFieldMapping
+from gavel_ai.models.config import JudgeConfig, ScenarioFieldMapping
 from gavel_ai.models.runtime import (
     DeterministicRunResult,
     ExternalJudgeRequest,
@@ -90,7 +99,6 @@ def _load_markdown_judge_config(markdown_path_str: str, eval_dir: Path) -> dict:
     text: str = resolved.read_text(encoding="utf-8")
     result: dict = {}
 
-    import re
     sections = re.split(r"^##\s+", text, flags=re.MULTILINE)
     for section in sections:
         if not section.strip():
@@ -113,65 +121,6 @@ def _load_markdown_judge_config(markdown_path_str: str, eval_dir: Path) -> dict:
             result["guidelines"] = body
 
     return result
-
-
-def _resolve_scenario_field(scenario: Scenario, path: str) -> Optional[str]:
-    """Resolve a dot-notation path starting from a scenario object.
-
-    Mirrors DeepEvalJudge._resolve_field — kept here so the runner can
-    validate field_mapping against scenario data without importing the judge.
-    """
-    node: Any = scenario
-    for key in path.split("."):
-        if isinstance(node, dict):
-            node = node.get(key)
-        elif hasattr(node, key):
-            node = getattr(node, key)
-        else:
-            return None
-        if node is None:
-            return None
-    if node is None:
-        return None
-    if isinstance(node, (dict, list)):
-        return json.dumps(node)
-    return str(node)
-
-
-def _validate_geval_expected_output(
-    judge_name: str,
-    scenarios: List[Scenario],
-    field_mapping: Optional[ScenarioFieldMapping],
-) -> None:
-    """Raise ConfigError if any scenario cannot resolve expected_output for a GEval judge.
-
-    Called once at judge startup — fails fast before any API calls are made.
-    """
-    path = field_mapping.expected_output if field_mapping else None
-    missing: List[str] = []
-
-    for scenario in scenarios:
-        value = (
-            _resolve_scenario_field(scenario, path)
-            if path
-            else (scenario.expected_behavior or "")
-        )
-        if not value:
-            missing.append(scenario.id)
-
-    if missing:
-        hint = (
-            f"field_mapping.expected_output='{path}'"
-            if path
-            else "scenario.expected_behavior (no field_mapping.expected_output configured)"
-        )
-        ids_preview = ", ".join(missing[:5]) + ("..." if len(missing) > 5 else "")
-        raise ConfigError(
-            f"GEval judge '{judge_name}' requires expected_output but "
-            f"{len(missing)} scenario(s) have none (checked {hint}): {ids_preview}. "
-            f"Add expected_behavior to each scenario or set field_mapping.expected_output "
-            f"in the scenarios section of eval_config.json."
-        )
 
 
 def _build_judge_criteria(judge_config: Any) -> str:
@@ -336,6 +285,7 @@ async def _execute_external_judge(
     return JudgedRecord(
         test_subject=record.test_subject,
         variant_id=record.variant_id,
+        trial=record.trial,
         scenario_id=record.scenario_id,
         judge_id=judge_id,
         score=score,
@@ -379,6 +329,268 @@ def get_model_definition(agents_config: dict, model_id: str) -> dict:
     )
 
 
+_PLACEHOLDER_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+
+
+@dataclass
+class PreparedJudges:
+    """Fully resolved judge configurations, ready to construct and run.
+
+    All config objects are deep copies: the ``JudgeConfig`` objects cached by the
+    eval config data source are never mutated.
+
+    Attributes:
+        configs: Every judge, in config order, after config_ref / markdown / model
+            resolution, reserved-key injection and criteria templating.
+        resolved: The same judges *before* criteria templating (the input of the
+            ``config_hash`` in ``judge_specs.json``; templating substitutes the first
+            scenario's fields, which must not change a judge's identity).
+        external: Judges routed to an external system (``protocol`` set).
+        per_record: LLM / scorer / plugin judges run through ``JudgeExecutor``.
+        deterministic: ``DeterministicMetric`` judges (population level).
+        eval_dir: The eval directory injected as ``config["_gavel_eval_dir"]``.
+    """
+
+    configs: List[JudgeConfig] = field(default_factory=list)
+    resolved: List[JudgeConfig] = field(default_factory=list)
+    external: List[JudgeConfig] = field(default_factory=list)
+    per_record: List[JudgeConfig] = field(default_factory=list)
+    deterministic: List[JudgeConfig] = field(default_factory=list)
+    eval_dir: Optional[Path] = None
+
+
+def _judge_class(judge_type: str) -> Optional[type]:
+    """Look up a registered judge class without raising for unknown types."""
+    return cast(Optional[type], JudgeRegistry.get_class(judge_type))
+
+
+def find_varying_placeholders(
+    judge_config: JudgeConfig, scenarios: List[Scenario]
+) -> Dict[str, List[str]]:
+    """Find ``{{key}}`` placeholders in criteria / evaluation_steps whose value differs by scenario.
+
+    Criteria are templated once per judge (from the first scenario). A placeholder that
+    resolves to different values across scenarios would silently score every scenario
+    against the first scenario's value.
+
+    Returns:
+        Mapping of placeholder key to the field where it appears
+        (``"criteria"`` / ``"evaluation_steps[i]"``); empty when nothing varies.
+    """
+    texts: List[Tuple[str, str]] = []
+    if judge_config.criteria:
+        texts.append(("criteria", judge_config.criteria))
+    for i, step in enumerate(judge_config.evaluation_steps or []):
+        texts.append((f"evaluation_steps[{i}]", step))
+    contexts: List[dict] = [_build_render_context(s) for s in scenarios]
+    varying: Dict[str, List[str]] = {}
+    for where, text in texts:
+        for key in sorted(set(_PLACEHOLDER_RE.findall(text))):
+            values = {str(ctx.get(key)) if key in ctx else None for ctx in contexts}
+            if len(values) > 1:
+                varying.setdefault(key, []).append(where)
+    return varying
+
+
+def _merge_config_refs(judges: List[JudgeConfig], context: RunContext, logger: logging.Logger) -> None:
+    """Merge ``config_ref`` TOML files into each judge's ``config`` (in place)."""
+    for judge_config in judges:
+        if not judge_config.config_ref:
+            continue
+        try:
+            toml_data = context.eval_context.get_judge_config(judge_config.config_ref)
+        except ConfigError as e:
+            raise ConfigError(
+                f"Judge config file not found: config/judges/{judge_config.config_ref}.toml - "
+                "Create the file or remove the config_ref field"
+            ) from e
+        if judge_config.config is None:
+            judge_config.config = {}
+        judge_config.config.update(toml_data)
+        logger.debug(
+            f"Resolved config_ref '{judge_config.config_ref}' for judge '{judge_config.name}'"
+        )
+
+
+def _merge_markdown_configs(
+    judges: List[JudgeConfig], eval_dir: Path, logger: logging.Logger
+) -> None:
+    """Merge ``markdown_path`` sections into each judge's config (in place)."""
+    for judge_config in judges:
+        if not judge_config.markdown_path:
+            continue
+        md_data = _load_markdown_judge_config(judge_config.markdown_path, eval_dir)
+        if judge_config.config is None:
+            judge_config.config = {}
+        for key, value in md_data.items():
+            if key not in judge_config.config:
+                judge_config.config[key] = value
+        if "criteria" in md_data and judge_config.criteria is None:
+            judge_config.criteria = md_data["criteria"]
+        if "evaluation_steps" in md_data and judge_config.evaluation_steps is None:
+            judge_config.evaluation_steps = md_data["evaluation_steps"]
+        if "threshold" in md_data and judge_config.threshold is None:
+            judge_config.threshold = md_data["threshold"]
+        logger.debug(
+            f"Loaded markdown_path '{judge_config.markdown_path}' for judge '{judge_config.name}'"
+        )
+
+
+def _resolve_judge_models(
+    judges: List[JudgeConfig], agents_config: dict, logger: logging.Logger
+) -> None:
+    """Resolve custom model ids to concrete model versions, family and auth (in place)."""
+    for judge_config in judges:
+        model_to_resolve = None
+        if judge_config.config and "model" in judge_config.config:
+            model_to_resolve = judge_config.config["model"]
+        elif judge_config.model:
+            model_to_resolve = judge_config.model
+        if not model_to_resolve:
+            continue
+        try:
+            model_def = get_model_definition(agents_config, model_to_resolve)
+        except ConfigError as e:
+            logger.error(f"Failed to resolve model for judge '{judge_config.name}': {e}")
+            raise
+        resolved_model: str = model_def["model_version"]
+        judge_config.model = resolved_model
+        if judge_config.config:
+            judge_config.config["model"] = resolved_model
+            judge_config.config["model_family"] = model_def["model_family"]
+            provider_auth = model_def.get("provider_auth", {})
+            if "api_key" in provider_auth:
+                judge_config.config["api_key"] = provider_auth["api_key"]
+            if "base_url" in provider_auth:
+                judge_config.config["base_url"] = provider_auth["base_url"]
+        logger.debug(
+            f"Resolved judge '{judge_config.name}' model "
+            f"'{model_to_resolve}' to '{resolved_model}'"
+        )
+
+
+def _inject_reserved_keys(
+    judges: List[JudgeConfig], eval_dir: Path, field_mapping: Optional[ScenarioFieldMapping]
+) -> None:
+    """Inject ``_gavel_eval_dir`` (and ``field_mapping``) into every in-process judge.
+
+    External judges are skipped: their config is sent to the remote system as
+    ``custom_config`` and a local path has no meaning there.
+    """
+    for judge_config in judges:
+        if judge_config.protocol in ("http", "script"):
+            continue
+        if judge_config.config is None:
+            judge_config.config = {}
+        judge_config.config["_gavel_eval_dir"] = str(eval_dir)
+        if field_mapping:
+            judge_config.config["field_mapping"] = field_mapping.model_dump(exclude_none=True)
+
+
+def _template_criteria(judges: List[JudgeConfig], scenario: Scenario) -> None:
+    """Render ``criteria`` / ``evaluation_steps`` placeholders from one scenario (in place)."""
+    render_ctx = _build_render_context(scenario)
+    for judge_config in judges:
+        if judge_config.criteria:
+            judge_config.criteria = _render_judge_template(judge_config.criteria, render_ctx)
+            if judge_config.config is None:
+                judge_config.config = {}
+            judge_config.config["criteria"] = judge_config.criteria
+        if judge_config.evaluation_steps:
+            judge_config.evaluation_steps = [
+                _render_judge_template(step, render_ctx) for step in judge_config.evaluation_steps
+            ]
+            if judge_config.config is None:
+                judge_config.config = {}
+            judge_config.config["evaluation_steps"] = judge_config.evaluation_steps
+
+
+def prepare_judge_configs(
+    context: RunContext, *, run_preflight: bool = True
+) -> PreparedJudges:
+    """Resolve every judge config for a run, without mutating the cached eval config.
+
+    Steps (all on deep copies): ``config_ref`` TOML merge, ``markdown_path`` merge,
+    model-id resolution, injection of the reserved ``_gavel_eval_dir`` and
+    (when configured) ``field_mapping`` keys into every in-process judge,
+    criteria / evaluation-step templating, partition into external / per-record /
+    deterministic, and (when ``run_preflight``) the ``preflight(scenarios)`` hook of
+    judge classes that define one.
+
+    Raises:
+        ConfigError: On missing config files, unresolvable models, or a failing
+            preflight (preflight needs the judge constructed, so a constructor error
+            is reported as a ConfigError naming the judge).
+    """
+    logger: logging.Logger = logging.getLogger(__name__)
+    eval_config = context.eval_context.eval_config.read()
+    agents_config = context.eval_context.agents.read()
+    scenarios: List[Scenario] = context.eval_context.scenarios.read()
+    eval_dir: Path = context.eval_context.eval_dir
+
+    judges_list: List[JudgeConfig] = [
+        judge.model_copy(deep=True)
+        for subject in (eval_config.test_subjects or [])
+        for judge in (subject.judges or [])
+    ]
+    prepared = PreparedJudges(eval_dir=eval_dir)
+    if not judges_list:
+        return prepared
+
+    _merge_config_refs(judges_list, context, logger)
+    _merge_markdown_configs(judges_list, eval_dir, logger)
+    _resolve_judge_models(judges_list, agents_config, logger)
+    _inject_reserved_keys(judges_list, eval_dir, eval_config.scenarios.field_mapping)
+
+    # Snapshot before templating: this is what the judge's identity hash is computed from
+    prepared.resolved = [j.model_copy(deep=True) for j in judges_list]
+
+    # LLM judges receive criteria once at construction, so the first scenario provides the
+    # values; ValidatorStep rejects placeholders that vary across scenarios.
+    if scenarios:
+        _template_criteria(judges_list, scenarios[0])
+
+    # Partition into external, per-record (LLM / scorer / plugin) and deterministic
+    prepared.configs = judges_list
+    for cfg in judges_list:
+        if cfg.protocol in ("http", "script"):
+            prepared.external.append(cfg)
+            continue
+        judge_class = _judge_class(cfg.type)
+        if judge_class is not None and issubclass(judge_class, DeterministicMetric):
+            prepared.deterministic.append(cfg)
+        else:
+            prepared.per_record.append(cfg)
+
+    if run_preflight:
+        run_judge_preflight(prepared, scenarios)
+    return prepared
+
+
+def run_judge_preflight(prepared: PreparedJudges, scenarios: List[Scenario]) -> None:
+    """Construct each judge whose class defines ``preflight`` and run the hook.
+
+    Raises:
+        ConfigError: When construction or the preflight itself fails.
+    """
+    for cfg in prepared.configs:
+        if cfg.protocol in ("http", "script"):
+            continue
+        judge_class = _judge_class(cfg.type)
+        if judge_class is None or not callable(getattr(judge_class, "preflight", None)):
+            continue
+        try:
+            instance = JudgeRegistry.create(cfg)
+        except ConfigError:
+            raise
+        except Exception as e:
+            raise ConfigError(
+                f"Judge '{cfg.name}' ({cfg.type}) could not be constructed: {e} - "
+                "Check the judge configuration"
+            ) from e
+        instance.preflight(scenarios)
+
+
 class JudgeRunnerStep(Step):
     """
     Executes judges on processor results.
@@ -406,7 +618,6 @@ class JudgeRunnerStep(Step):
             ConfigError: If judge configuration fails
         """
         eval_config = context.eval_context.eval_config.read()
-        agents_config = context.eval_context.agents.read()
         scenarios = context.eval_context.scenarios.read()
         processor_results: List[OutputRecord] = context.processor_results
 
@@ -417,166 +628,56 @@ class JudgeRunnerStep(Step):
 
         test_subject = context.test_subject or "unknown"
 
-        # Extract judges from test_subjects
-        judges_list: List[Any] = []
-        if eval_config.test_subjects:
-            for subject in eval_config.test_subjects:
-                if subject.judges:
-                    judges_list.extend(subject.judges)
-
-        if not judges_list:
+        if not any(s.judges for s in (eval_config.test_subjects or [])):
             self.logger.info("No judges configured - skipping judging")
             context.evaluation_results = []
             context.deterministic_metrics = {}
+            context.judge_specs = []
             return
 
-        # Resolve config_ref → TOML file contents (merge into judge_config.config)
-        for judge_config in judges_list:
-            if judge_config.config_ref:
-                try:
-                    toml_data = context.eval_context.get_judge_config(judge_config.config_ref)
-                    if judge_config.config is None:
-                        judge_config.config = {}
-                    judge_config.config.update(toml_data)
-                    self.logger.debug(
-                        f"Resolved config_ref '{judge_config.config_ref}' for judge '{judge_config.name}'"
-                    )
-                except ConfigError:
-                    raise ConfigError(
-                        f"Judge config file not found: config/judges/{judge_config.config_ref}.toml - "
-                        "Create the file or remove the config_ref field"
-                    )
-
-        # Resolve markdown_path → parsed Markdown sections (merge into judge_config.config)
-        eval_dir: Path = context.eval_context.eval_dir
-        for judge_config in judges_list:
-            if judge_config.markdown_path:
-                md_data = _load_markdown_judge_config(judge_config.markdown_path, eval_dir)
-                if judge_config.config is None:
-                    judge_config.config = {}
-                for key, value in md_data.items():
-                    if key not in judge_config.config:
-                        judge_config.config[key] = value
-                if "criteria" in md_data and judge_config.criteria is None:
-                    judge_config.criteria = md_data["criteria"]
-                if "evaluation_steps" in md_data and judge_config.evaluation_steps is None:
-                    judge_config.evaluation_steps = md_data["evaluation_steps"]
-                if "threshold" in md_data and judge_config.threshold is None:
-                    judge_config.threshold = md_data["threshold"]
-                self.logger.debug(
-                    f"Loaded markdown_path '{judge_config.markdown_path}' for judge '{judge_config.name}'"
-                )
-
-        # Resolve custom model IDs in judge configurations
-        for judge_config in judges_list:
-            model_to_resolve = None
-            if judge_config.config and "model" in judge_config.config:
-                model_to_resolve = judge_config.config["model"]
-            elif judge_config.model:
-                model_to_resolve = judge_config.model
-
-            if model_to_resolve:
-                try:
-                    model_def = get_model_definition(agents_config, model_to_resolve)
-                    resolved_model: str = model_def["model_version"]
-                    model_family = model_def["model_family"]
-
-                    judge_config.model = resolved_model
-                    if judge_config.config:
-                        judge_config.config["model"] = resolved_model
-                        judge_config.config["model_family"] = model_family
-
-                        # Pass auth details if available
-                        provider_auth = model_def.get("provider_auth", {})
-                        if "api_key" in provider_auth:
-                            judge_config.config["api_key"] = provider_auth["api_key"]
-                        if "base_url" in provider_auth:
-                            judge_config.config["base_url"] = provider_auth["base_url"]
-
-                    self.logger.debug(
-                        f"Resolved judge '{judge_config.name}' model "
-                        f"'{model_to_resolve}' to '{resolved_model}'"
-                    )
-                except ConfigError as e:
-                    self.logger.error(
-                        f"Failed to resolve model for judge '{judge_config.name}': {e}"
-                    )
-                    raise
-
-        # Inject scenarios field_mapping into each GEval judge's config dict, then
-        # validate that every scenario can resolve expected_output.  Both steps happen
-        # before any API call so failures are caught immediately with a clear message.
-        field_mapping: Optional[ScenarioFieldMapping] = eval_config.scenarios.field_mapping
-        for judge_config in judges_list:
-            if judge_config.type == "deepeval.geval":
-                if judge_config.config is None:
-                    judge_config.config = {}
-                if field_mapping:
-                    judge_config.config["field_mapping"] = field_mapping.model_dump(
-                        exclude_none=True
-                    )
-                _validate_geval_expected_output(judge_config.name, scenarios, field_mapping)
-
-        # Apply criteria templating per record (deferred — applied in execution loop below).
-        # Store a per-scenario render context builder so each record gets its scenario vars.
-        # For now, apply top-level template rendering once using empty context
-        # (scenario-level rendering happens per-record in the deterministic path;
-        #  LLM judge criteria templating is applied here using the first scenario as preview
-        #  since LLM judges receive criteria once at construction, not per-sample).
-        # Per ADR-1: render criteria/evaluation_steps here before judge construction.
-        for judge_config in judges_list:
-            if scenarios:
-                render_ctx = _build_render_context(scenarios[0])
-                if judge_config.criteria:
-                    judge_config.criteria = _render_judge_template(judge_config.criteria, render_ctx)
-                    if judge_config.config is None:
-                        judge_config.config = {}
-                    judge_config.config["criteria"] = judge_config.criteria
-                if judge_config.evaluation_steps:
-                    judge_config.evaluation_steps = [
-                        _render_judge_template(step, render_ctx)
-                        for step in judge_config.evaluation_steps
-                    ]
-                    if judge_config.config is None:
-                        judge_config.config = {}
-                    judge_config.config["evaluation_steps"] = judge_config.evaluation_steps
-
-        # Partition judges into external, LLM, and deterministic
-        external_configs: List[Any] = []
-        llm_configs: List[Any] = []
-        det_configs: List[Any] = []
-        for cfg in judges_list:
-            if getattr(cfg, "protocol", None) in ("http", "script"):
-                external_configs.append(cfg)
-            else:
-                judge_class = JudgeRegistry._registry.get(cfg.type)
-                if judge_class is not None and issubclass(judge_class, DeterministicMetric):
-                    det_configs.append(cfg)
-                else:
-                    llm_configs.append(cfg)
+        prepared: PreparedJudges = prepare_judge_configs(context)
+        context.judge_specs = build_judge_specs(prepared, context.eval_context.eval_dir)
+        external_configs = prepared.external
+        llm_configs = prepared.per_record
+        det_configs = prepared.deterministic
 
         # Build scenario lookup map
         scenario_map = {s.id: s for s in scenarios}
 
-        # --- Deterministic metrics ---
-        deterministic_metrics: Dict[str, DeterministicRunResult] = {}
+        # --- Deterministic metrics (one metric instance per variant and config) ---
+        deterministic_metrics: Dict[str, Dict[str, DeterministicRunResult]] = {}
         if det_configs:
-            self.logger.info(f"Running {len(det_configs)} deterministic metric(s) on {len(processor_results)} records")
-            for det_cfg in det_configs:
-                metric: DeterministicMetric = JudgeRegistry.create(det_cfg)
-                for record in processor_results:
-                    scenario = scenario_map.get(record.scenario_id)
-                    if scenario is None:
-                        self.logger.warning(f"Scenario '{record.scenario_id}' not found for deterministic metric '{det_cfg.name}'")
-                        continue
-                    metric.evaluate_sample(record.scenario_id, record.processor_output, scenario)
-                run_result: DeterministicRunResult = metric.compute()
-                deterministic_metrics[det_cfg.name] = run_result
-                self.logger.info(
-                    f"Deterministic metric '{det_cfg.name}': "
-                    f"population_score={run_result.population_score}, "
-                    f"samples={len(run_result.samples)}"
-                )
+            variant_ids: List[str] = list(dict.fromkeys(r.variant_id for r in processor_results))
+            self.logger.info(
+                f"Running {len(det_configs)} deterministic metric(s) on "
+                f"{len(processor_results)} records across {len(variant_ids)} variant(s)"
+            )
+            for variant_id in variant_ids:
+                variant_records = [r for r in processor_results if r.variant_id == variant_id]
+                per_variant: Dict[str, DeterministicRunResult] = {}
+                for det_cfg in det_configs:
+                    metric: DeterministicMetric = JudgeRegistry.create(det_cfg)
+                    for record in variant_records:
+                        scenario = scenario_map.get(record.scenario_id)
+                        if scenario is None:
+                            self.logger.warning(
+                                f"Scenario '{record.scenario_id}' not found for deterministic "
+                                f"metric '{det_cfg.name}'"
+                            )
+                            continue
+                        sample = metric.evaluate_sample(
+                            record.scenario_id, record.processor_output, scenario
+                        )
+                        sample.trial = record.trial
+                    run_result: DeterministicRunResult = metric.compute()
+                    run_result.variant_id = variant_id
+                    per_variant[det_cfg.name] = run_result
+                    self.logger.info(
+                        f"Deterministic metric '{det_cfg.name}' [{variant_id}]: "
+                        f"population_score={run_result.population_score}, "
+                        f"samples={len(run_result.samples)}"
+                    )
+                deterministic_metrics[variant_id] = per_variant
 
         context.deterministic_metrics = deterministic_metrics
 
@@ -635,7 +736,8 @@ class JudgeRunnerStep(Step):
         all_results = []
         for variant_id, group in groups.items():
             batch = [
-                (scenario_map[r.scenario_id], r.processor_output, r.variant_id) for r in group
+                (scenario_map[r.scenario_id], r.processor_output, r.variant_id, r.trial)
+                for r in group
             ]
             results = await judge_executor.execute_batch(
                 evaluations=batch,

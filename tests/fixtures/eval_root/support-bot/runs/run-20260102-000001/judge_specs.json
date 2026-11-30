@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "judges": [
+    {
+      "judge_id": "correctness",
+      "type": "deepeval.geval",
+      "kind": "llm",
+      "threshold": 0.5,
+      "higher_is_better": true,
+      "report_metric": null,
+      "metric_params": {},
+      "config_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "judge_id": "ext-judge",
+      "type": "external",
+      "kind": "external",
+      "threshold": null,
+      "higher_is_better": true,
+      "report_metric": null,
+      "metric_params": {},
+      "config_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "judge_id": "label_acc",
+      "type": "classifier",
+      "kind": "deterministic",
+      "threshold": null,
+      "higher_is_better": true,
+      "report_metric": "accuracy",
+      "metric_params": {},
+      "config_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+  ]
+}
