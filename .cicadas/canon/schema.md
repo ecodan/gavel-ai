@@ -30,7 +30,12 @@
                 │   ├── agents.json
                 │   └── scenarios.json
                 ├── results_raw.jsonl       ← OutputRecord rows (immutable)
-                ├── results_judged.jsonl    ← combined output + judges
+                ├── results_judged.jsonl    ← derived: raw record + judges[] (rewritten whole per judge pass)
+                ├── results_deterministic.json ← per-variant classifier/regression results
+                ├── judge_specs.json        ← judges that produced the scores
+                ├── run_stats.json          ← CIs, pass/flake rates, within-run comparisons
+                ├── compare_<baseline>.json/.md ← optional: oneshot compare / regression gates
+                ├── gates.json              ← optional: gate outcomes of `oneshot run`
                 ├── manifest.json           ← run summary + milestone flags
                 ├── report.html             ← rendered report
                 ├── telemetry.jsonl         ← OTel spans
@@ -42,6 +47,8 @@
 ## Configuration Files
 
 ### `eval_config.json`
+
+> `stats` and `gates` blocks (and each `gates.rules[]` item) use `extra="forbid"`: unknown keys fail validation. Each gate rule sets exactly one of `min_mean`, `max_mean`, `min_ci_low`, `min_pass_rate`, `max_regression` (`require_significance` default true); `judge: "*"` only with `max_regression`. Unknown top-level keys in `eval_config.json` log a WARNING with a closest-match suggestion.
 
 Pydantic model: `gavel_ai.models.config.EvalConfig`
 
@@ -83,7 +90,27 @@ Pydantic model: `gavel_ai.models.config.EvalConfig`
     "name": "scenarios.json"
   },
   "execution": {
-    "max_concurrent": 5
+    "max_concurrent": 5,
+    "trials": 1
+  },
+  "stats": {
+    "ci_level": 0.95,
+    "bootstrap_samples": 2000,
+    "population_bootstrap_samples": 1000,
+    "permutation_samples": 10000,
+    "seed": 0,
+    "alpha": 0.05,
+    "min_effect": 0.0,
+    "reference_variant": "defaults to variants[0]",
+    "low_power_scenarios": 20
+  },
+  "gates": {
+    "baseline": "milestone | previous | run-id | path",
+    "on_missing_baseline": "skip | fail",
+    "max_error_rate": 0.05,
+    "rules": [
+      {"judge": "correctness", "variant": "optional", "min_mean": 0.8}
+    ]
   },
   "async": {
     "num_workers": 8,
@@ -219,7 +246,9 @@ One JSON object per line. Immutable after creation. Written incrementally during
 ```json
 {
   "test_subject": "prompt-name or system-id",
-  "variant_id": "model-key",
+  "variant_id": "variant-key",
+  "model_version": "claude-haiku-4-5-20251001",
+  "trial": 0,
   "scenario_id": "scenario-id",
   "processor_output": "string output from LLM",
   "timing_ms": 1250,
@@ -234,7 +263,8 @@ One JSON object per line. Immutable after creation. Written incrementally during
 **Notes:**
 - `metadata` is optional (defaults to `{}`). The `OutputRecord` model uses `extra="ignore"`.
 - `error` is `null` on success; non-null means execution failed but row is still written.
-- Written by `ResultsExporter.append_raw_result()` and `ResultsExporter.export_raw_results()`.
+- `variant_id` is the configured variant key (entry of `eval_config.variants`); `model_version` holds the resolved model version (both new; old runs have model versions as `variant_id` and no `model_version`). `trial` defaults to 0 (`execution.trials` > 1 writes one record per trial). The record key is `(variant_id, scenario_id, trial)`.
+- Appended once by the processor step; never rewritten (immutability invariant).
 
 > **Spec divergence**: The BMAD `data-schemas-specification.md` lists `metadata` as absent from `OutputRecord`. The code includes it and writes it.
 
@@ -242,14 +272,16 @@ One JSON object per line. Immutable after creation. Written incrementally during
 
 ### `results_judged.jsonl`
 
-Written by: `ResultsExporter.export_judged_results()` (normal run) and `ReJudge.rejudge_all()` (re-judge command).
+Written by: `ReportRunnerStep` on every judge pass (`oneshot run` and `oneshot judge`). **Derived data**: written whole and atomically (temp file + `os.replace`), never appended, so a re-judge never duplicates entries. Readers keep the last entry per `(scenario_id, variant_id, trial)` for older files.
 
 One JSON object per line. One row per scenario × variant execution. Judges embedded as array.
 
 ```json
 {
   "test_subject": "prompt-name or system-id",
-  "variant_id": "model-key",
+  "variant_id": "variant-key",
+  "model_version": "claude-haiku-4-5-20251001",
+  "trial": 0,
   "scenario_id": "scenario-id",
   "processor_output": "string output from LLM",
   "timing_ms": 1250,
@@ -262,14 +294,15 @@ One JSON object per line. One row per scenario × variant execution. Judges embe
       "judge_id": "judge-name",
       "score": 0.8,
       "reasoning": "Explanation text",
-      "evidence": "Supporting evidence (optional)"
+      "evidence": "Supporting evidence (optional)",
+      "error": null
     }
   ]
 }
 ```
 
 **Notes:**
-- The `judges` array contains one entry per judge configured for this test subject.
+- The `judges` array contains one entry per per-record judge (LLM, scorer, plugin and external) that scored the record. `error` is set when an external judge reported an error; such scores are excluded from statistics. Deterministic (`classifier`/`regression`) judges are population-level and live in `results_deterministic.json`.
 - `score` is 0.0–1.0 (the judge's native scale, clamped).
 - This is a combined format — processor output fields + embedded judge results.
 
@@ -293,6 +326,8 @@ Single JSON object. Used by `gavel oneshot list` and `gavel oneshot milestone`.
   "variant_count": 1,
   "judge_count": 2,
   "processor_type": "prompt_input | closedbox_input",
+  "trials": 1,
+  "gavel_version": "0.x.y",
   "status": "completed | partial | failed",
   "completed_count": 50,
   "failed_count": 0,
@@ -309,8 +344,23 @@ Single JSON object. Used by `gavel oneshot list` and `gavel oneshot milestone`.
 **Notes:**
 - `is_milestone`, `milestone_comment`, `milestone_timestamp` are set by `gavel oneshot milestone`.
 - `config_hash` is SHA256 of the snapshotted config files for reproducibility verification.
+- `scenario_count` is the number of distinct scenario ids; `gavel_version` comes from `importlib.metadata`. On a re-judge the manifest is rewritten but `timestamp`/`duration_seconds` and the milestone fields are preserved.
 
 > **Spec divergence**: The BMAD `file-formats-specification.md` mentions `run_metadata.json` (with `RunMetadata` schema) as the run summary file. The code writes `manifest.json` with a richer schema. `run_metadata.json` is defined in `gavel_ai.telemetry.metadata.RunMetadataSchema` but is not currently written during runs.
+
+---
+
+### `results_deterministic.json`, `judge_specs.json`, `run_stats.json`, `compare_<baseline>.json`, `gates.json`
+
+Added by trustworthy-scores; full field tables live in `docs/specs/schema-outputs.md`. Summary:
+
+- **`results_deterministic.json`**: `{"schema_version": 1, "results": [DeterministicRunResult]}`; one result per `(variant, deterministic judge)` with `population_score`, `higher_is_better`, `details` (`ClassifierDetails`: `labels`, `per_class`, `confusion_matrix`, `average`) and per-sample rows (classifier labels normalized with `strip().lower()`). Always rewritten on a judge pass (empty `results` when none).
+- **`judge_specs.json`**: `{"schema_version": 1, "judges": [JudgeSpec]}`; `judge_id`, `type`, `kind` (`llm|scorer|plugin|deterministic|external`), effective `threshold`, `higher_is_better`, `report_metric`/`metric_params` (deterministic), `config_hash`. Missing in older runs: readers fall back to the `.config/` snapshot, then the live config, with a warning.
+- **`run_stats.json`**: `schema_version`, `run_id`, `trials`, embedded `stats_config`, `variants[]` (`VariantStats`, SUT error rate), `judges[]` (`JudgeStats`), `comparisons[]` (`PairedComparison` vs `stats.reference_variant`), `warnings[]`. No timestamps; byte-identical on recompute; reused only if `stats_config` matches and no input file is newer.
+- **`compare_<baseline>.json/.md`**: `CompareResult` written into the candidate run dir: scenario overlap, `trials_*`, `ci_level`, `warnings`, `comparisons[]`, `unmatched_variants/judges`, `variant_mapping` (legacy baselines), optional `gates`.
+- **`gates.json`**: `GateReport` (`run_id`, `baseline_run`, `results[]` of `GateResult` with `status` `pass|fail|skip`, `observed`, `reason`, `note`). Written by `oneshot run` only; `oneshot judge` deletes stale copies; `compare` never writes it.
+
+All of these are written via `atomic_write_text`.
 
 ---
 
@@ -350,7 +400,10 @@ OpenTelemetry spans. One span per line in OTel JSON format.
 | `results_raw.test_subject` | `results_raw.jsonl` | `eval_config.test_subjects[].prompt_name` |
 | `results_raw.variant_id` | `results_raw.jsonl` | `eval_config.variants[*]` |
 | `results_raw.scenario_id` | `results_raw.jsonl` | `data/scenarios.json[*].id` |
-| `results_judged.*` | `results_judged.jsonl` | Superset of `results_raw` fields + `judges[]` |
+| `results_judged.*` | `results_judged.jsonl` | Superset of `results_raw` fields + `judges[]`, joined on `(scenario_id, variant_id, trial)` |
+| `judges[].judge_id` | `results_judged.jsonl` | `judge_specs.json[].judge_id` (and `eval_config` judge `name`, or `system_id` for external judges) |
+| `variants[*]` | `run_stats.json` / `compare_*.json` | `results_raw.variant_id` (variant key) |
+| `gates.rules[].judge` / `.variant` | `eval_config.json` | judge ids / `variants[*]` (validated before any model call) |
 
 ---
 
@@ -369,5 +422,6 @@ All judge scores are on the **0.0–1.0 float scale** — the native scale of ev
 
 | Date | Change |
 |------|--------|
+| 2026-11-29 | trustworthy-scores: `variant_id` is the variant key, `model_version` and `trial` on records; `results_judged.jsonl` rewritten whole; new `results_deterministic.json`, `judge_specs.json`, `run_stats.json`, `compare_*`, `gates.json`; manifest gains `trials`/`gavel_version`; config gains `execution.trials`, `stats`, `gates`. Removed references to nonexistent `ResultsExporter`/`ReJudge`. |
 | 2026-04-11 | Initial canon document. Documents actual code format, flags two spec divergences in `results_judged.jsonl` and `manifest.json` vs `run_metadata.json`. |
 | 2026-07-16 | Judge score scale changed from manufactured 1–10 integer to native 0.0–1.0 float (`normalize-judge-score-scale` tweak). |

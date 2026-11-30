@@ -15,4 +15,8 @@ Core logic of the Gavel-AI framework. This slice contains the business logic for
 
 - `src/gavel_ai/core/executor.py`: The main orchestration hub.
 - `src/gavel_ai/cli/main.py`: CLI entry point and command registration.
-- `src/gavel_ai/storage/run_context.py`: Artifact lifecycle management.
+- `src/gavel_ai/core/contexts.py`: Artifact lifecycle management.
+- `src/gavel_ai/core/steps/report_runner.py`: Persists judged/deterministic/spec/stats artifacts, then renders.
+- `src/gavel_ai/core/score_table.py` and `core/stats.py`: Single score loader and the pure statistics functions.
+- `src/gavel_ai/core/compare.py`, `core/gates.py`, `core/steps/gate_step.py`: Cross-run comparison and CI gates (exit 3).
+- `src/gavel_ai/judges/judge_registry.py`: Judge types, kinds, sources, entry-point plugins.

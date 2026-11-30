@@ -1,0 +1,11 @@
+{
+  "name": "trustworthy-scores",
+  "type": "initiative",
+  "registry_entry": {
+    "intent": "Trustworthy scores: scoring foundations, run statistics (trials, CIs), scorer library and plugins, ML metrics, compare and CI gates",
+    "owner": "unknown",
+    "signals": [],
+    "created_at": "2026-11-29T05:47:28.141331+00:00"
+  },
+  "timestamp": "20261130-003748"
+}

@@ -168,6 +168,13 @@
       "summary": "Closed-box CLI: gavel oneshot create --type external scaffolds both script and http SUT variants (script active, http inert with judges=[] to avoid judge-pooling double-counting); added gavel oneshot analyze perf-metrics command; fixed a pre-existing bug where ScenarioProcessorStep's external payload never matched the ExternalTaskRequest schema the scaffold SDK validates against, so all external SUT runs previously failed at the SUT boundary.",
       "decisions": "",
       "modules": []
+    },
+    {
+      "timestamp": "2026-11-30T00:37:48.526224+00:00",
+      "branch": "trustworthy-scores",
+      "summary": "Trustworthy scores: trials, bootstrap CIs, paired tests, scorer library + plugins, ML metrics, compare, CI gates (exit 3)",
+      "decisions": "",
+      "modules": []
     }
   ]
 }

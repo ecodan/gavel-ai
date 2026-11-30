@@ -24,6 +24,7 @@ Measuring the quality of LLM outputs is notoriously difficult due to non-determi
 - Parallel execution of large scenario batches.
 - Reproducible runs with immutable artifacts.
 - Integration with standard observability tools (OpenTelemetry).
+- CI gating on regressions against a milestone baseline, with confidence intervals and significance rather than raw mean differences.
 
 ---
 
@@ -51,6 +52,11 @@ Measuring the quality of LLM outputs is notoriously difficult due to non-determi
 | Local-First Storage | Filesystem-based artifact storage for human-readable run history. | Shipped |
 | OpenTelemetry | Native instrumentation for distributed tracing and performance metrics. | Shipped |
 | Autotune v3 | Automated optimization of prompts and model parameters. | Beta |
+| Trustworthy Scores | Every score carries uncertainty: scenario-cluster bootstrap CIs, repeat `trials`, paired variant comparison (delta, CI, permutation p-value, Holm-adjusted verdict), low-power and flake-rate notes, shown in the console and HTML report. | Shipped |
+| Run Compare | `gavel oneshot compare` pairs a run against a baseline (`milestone`, `previous`, run id or path), writes JSON + GitHub-flavoured markdown, lists top regressions. | Shipped |
+| CI Gates | `gates` in `eval_config.json` and `--fail-under JUDGE=VALUE` fail a run with **exit code 3** on absolute or regression rules; gates fail closed and flag underpowered passes. | Shipped |
+| Scorer Library & Plugins | Model-free judges (`exact_match`, `contains`, `regex`, `text_similarity`, `json_valid`, `json_schema`), `type: "python"` custom judges (in-process, same trust as script SUTs) and `gavel_ai.judges` entry-point plugins; `gavel judges list`. | Shipped |
+| Classical-ML Metrics | Per-variant classifier/regression population metrics (precision, recall, MCC, kappa, ROC AUC, log loss, Brier, RMSE, ...), confusion matrix and per-class table, with CIs and comparisons. | Shipped |
 | External Runner | Delegate task execution and judging to systems outside gavel's process via `test_subject_type: "external"` with `protocol: "http"` (HTTP endpoint) or `protocol: "script"` (subprocess). Two-tier failure model with configurable abort-on-failure flags. Scaffold base classes (`RemoteSystemUnderTest`, `ScriptSystemUnderTest`) for building compliant external systems. | Shipped |
 
 ## Out of Scope (Intentional)
@@ -63,7 +69,8 @@ Measuring the quality of LLM outputs is notoriously difficult due to non-determi
 
 ## Success Criteria
 
-- **Zero-regress detection**: Successfully identifying performance drops in model upgrades.
+- **Zero-regress detection**: Successfully identifying performance drops in model upgrades, statistically (paired, significance-tested, direction-aware) and automatically (CI gates, exit code 3).
+- **Trustworthy numbers**: no score is presented without its uncertainty; runs are reproducible byte-for-byte for a given `stats.seed`.
 - **Evaluation Speed**: Running local benchmarks in < 5 minutes for typical scenario sets.
 - **Artifact Portability**: Run results remaining human-readable and versionable in Git.
 
@@ -71,6 +78,8 @@ Measuring the quality of LLM outputs is notoriously difficult due to non-determi
 
 ## Open Questions
 
+- **Per-side CIs in compare output** — `compare` JSON/markdown carry paired means only. — Deferred
+- **Faster population-metric comparisons** — generic-path metrics (e.g. f1) take seconds per comparison at 1,000 scenarios. — Deferred
 - **Cloud Storage** — When will S3/Database storage adapters be required for team collaboration? — Post-v1
 - **Real-world Parity** — How much does local evaluation performance correlate with production user experience? — ongoing research
 
