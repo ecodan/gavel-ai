@@ -1,5 +1,12 @@
 {
   "schema_version": "2.0",
-  "initiatives": {},
+  "initiatives": {
+    "variant-overrides": {
+      "intent": "Inline variant overrides: a variant can be an object {id, agent|model, set} whose dotted-path overrides (local: model, model_parameters, prompt; external: test_subjects[0].config keys incl. script env/timeout) are validated and resolved by one resolver, executed per variant, and recorded in the run snapshot. External variants no longer need a model. Studies are not ported.",
+      "owner": "unknown",
+      "signals": [],
+      "created_at": "2026-12-13T22:42:30.603921+00:00"
+    }
+  },
   "branches": {}
 }
