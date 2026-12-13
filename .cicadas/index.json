@@ -175,6 +175,13 @@
       "summary": "Trustworthy scores: trials, bootstrap CIs, paired tests, scorer library + plugins, ML metrics, compare, CI gates (exit 3)",
       "decisions": "",
       "modules": []
+    },
+    {
+      "timestamp": "2026-12-13T23:13:40.604920+00:00",
+      "branch": "feat/variant-resolver",
+      "summary": "P1: VariantSpec + core/variants.py resolver (closed per-variant views), validator via resolver, id-based readers, variants.json snapshot in config_hash, string-variant regression test",
+      "decisions": "",
+      "modules": []
     }
   ]
 }
