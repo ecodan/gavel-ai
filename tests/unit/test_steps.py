@@ -20,7 +20,7 @@ from gavel_ai.core.steps import (
     ValidatorStep,
 )
 from gavel_ai.core.steps.base import StepPhase
-from gavel_ai.models.config import ErrorPolicy
+from gavel_ai.models.config import ErrorPolicy, EvalConfig
 from gavel_ai.models.runtime import OutputRecord, ProcessorResult
 
 
@@ -196,20 +196,18 @@ def _base_eval_context(variants=None, num_scenarios=1):
     """Build a reusable mock eval context."""
     variants = variants or ["test_model"]
 
-    mock_async_config = MagicMock()
-    mock_async_config.num_workers = 1
-    mock_async_config.task_timeout_seconds = 30
-
-    mock_test_subject = MagicMock()
-    mock_test_subject.prompt_name = "default:v1"
-
-    mock_eval_config = MagicMock()
-    mock_eval_config.test_subject_type = "local"
-    mock_eval_config.execution = None
-    mock_eval_config.test_subjects = [mock_test_subject]
-    mock_eval_config.variants = variants
-    mock_eval_config.async_config = mock_async_config
-    mock_eval_config.error_policy = ErrorPolicy()
+    # A real EvalConfig: the step resolves variants and joins variant_ids() from it.
+    eval_config = EvalConfig.model_validate(
+        {
+            "eval_type": "oneshot",
+            "eval_name": "test_eval",
+            "test_subject_type": "local",
+            "test_subjects": [{"prompt_name": "default:v1", "judges": []}],
+            "variants": variants,
+            "scenarios": {"source": "file.local", "name": "scenarios.json"},
+            "async": {"num_workers": 1, "task_timeout_seconds": 30},
+        }
+    )
 
     scenarios = []
     for i in range(num_scenarios):
@@ -241,7 +239,7 @@ def _base_eval_context(variants=None, num_scenarios=1):
 
     mock_eval_context = MagicMock()
     mock_eval_context.eval_name = "test_eval"
-    mock_eval_context.eval_config = _create_mock_data_source(mock_eval_config)
+    mock_eval_context.eval_config = _create_mock_data_source(eval_config)
     mock_eval_context.agents = _create_mock_data_source(agents_config)
     mock_eval_context.scenarios = _create_mock_data_source(scenarios)
     mock_eval_context.get_prompt.return_value = "process: {{input}}"
