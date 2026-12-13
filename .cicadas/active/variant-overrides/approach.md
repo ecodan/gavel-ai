@@ -37,9 +37,11 @@ request payloads and `results_raw.jsonl` fields of a string-variant run. P2 must
 unchanged. That test is the guard for "strings are unchanged".
 
 Partitions are feature branches off `initiative/variant-overrides`, merged into it directly.
-One PR goes from the initiative branch to `master` (lifecycle: initiative PR only). Python
-partitions use plain branches, not worktrees, because `.venv` is an editable install of the
-main checkout.
+One PR goes from the initiative branch to `master` (lifecycle: initiative PR only). Partitions
+may run in git worktrees: with uv, each worktree gets its own `.venv` (run `uv sync` once in
+the worktree; it imports the worktree's `src/`), so the main checkout's editable install is no
+obstacle. Always `uv run` from the worktree root and ignore the warning about `VIRTUAL_ENV`
+pointing at the main checkout. (P1 was built in a worktree this way.)
 
 ## Partitions (Feature Branches)
 
@@ -65,13 +67,21 @@ library
 - Full: `uv run pytest`
 
 #### Acceptance Criteria
-- [ ] `EvalConfig` accepts string and inline variants; unknown inline keys, `agent`+`model`, and duplicate ids are rejected
-- [ ] Every rejection in the tech design's message list is produced by `resolve_variants`, with variant index, id and path, all problems reported together
-- [ ] String variants resolve to the same `ModelDefinition`, `model_version` and label as today's `scenario_processor` lookup (table test over `_models` keys, agent keys and merged parameters)
-- [ ] `ValidatorStep` fails an eval with an invalid override before any processor or provider is constructed
-- [ ] `run_stats`, `compare`, report and gate paths produce identical output for existing fixture runs, and correct ids for a snapshot containing inline variants
-- [ ] A new run's `.config/variants.json` matches the schema, omits `provider_auth`, and changing one override changes `config_hash`
-- [ ] The string-variant regression test exists and passes on this branch
+- [x] `EvalConfig` accepts string and inline variants; unknown inline keys, `agent`+`model`, and duplicate ids are rejected (unknown keys and bad inline ids at parse time; `agent`+`model` and duplicate ids by `resolve_variants`/`ValidatorStep`, so the messages carry the variant index)
+- [x] Every rejection in the tech design's message list is produced by `resolve_variants`, with variant index, id and path, all problems reported together
+- [x] String variants resolve to the same `ModelDefinition`, `model_version` and label as today's `scenario_processor` lookup (table test over `_models` keys, agent keys and merged parameters)
+- [x] `ValidatorStep` fails an eval with an invalid override before any processor or provider is constructed
+- [x] `run_stats`, `compare`, report and gate paths produce identical output for existing fixture runs, and correct ids for a snapshot containing inline variants
+- [x] A new run's `.config/variants.json` matches the schema, omits `provider_auth`, and changing one override changes `config_hash`
+- [x] The string-variant regression test exists and passes on this branch (`tests/integration/test_string_variant_regression.py`)
+
+#### As built (P1)
+- `scenario_processor.py` is untouched: the `context.model_variant` id join is left to P2
+  (a mock-based `test_steps.py` test reads `eval_config.variants`), as are the mypy errors
+  the `List[Union[str, VariantSpec]]` type surfaces in `scenario_processor.py` (5) and
+  `conversational_processor.py` (1); they disappear when P2 loops over `ResolvedVariant`s.
+- The regression test pins every external record field except `model_version`, which ADR-3
+  turns into `null` in P2.
 
 #### Implementation Steps
 1. `VariantSpec`, union type, `variant_ids()`.
@@ -85,7 +95,9 @@ library
 **Modules**: `src/gavel_ai/core/steps/scenario_processor.py`, `src/gavel_ai/models/runtime.py`,
 `src/gavel_ai/processors/script_processor.py`,
 `src/gavel_ai/core/steps/conversational_processor.py`
-**Scope**: `ScenarioProcessorStep` loops over `ResolvedVariant`s; prompts rendered per distinct
+**Scope**: (carried from P1: `context.model_variant = ", ".join(eval_config.variant_ids())`,
+and the mypy errors in `scenario_processor.py`/`conversational_processor.py` from the variants
+union type) `ScenarioProcessorStep` loops over `ResolvedVariant`s; prompts rendered per distinct
 ref with placeholder validation per ref; external inputs built per variant from the resolved
 config (`custom_config` is the variant's config); external variants need no model and record
 `model_version: null`; `ScriptSystemInput.env` and per-variant timeout; conversational rejects
