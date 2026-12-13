@@ -36,7 +36,23 @@
       ],
       "owner": "unknown",
       "created_at": "2026-12-13T23:13:58.564076+00:00",
-      "worktree_path": "/Users/dan/dev/code/projects/python/gavel-ai-feat-variant-execution",
+      "initiative": "variant-overrides"
+    },
+    "feat/variant-scaffolds-docs": {
+      "intent": "P3: external scaffolds use label variants; docs, skill references and release notes for inline variants; CLI-level QA acceptance suite; live QA runbook",
+      "modules": [
+        "README.md",
+        "scripts/qa/",
+        "src/gavel_ai/cli/scaffolding.py",
+        "CLAUDE.md",
+        "release-notes.md",
+        "tests/integration/",
+        "docs/specs/",
+        "src/gavel_ai/skill/gavel-skill/"
+      ],
+      "owner": "unknown",
+      "created_at": "2026-12-13T23:36:09.595585+00:00",
+      "worktree_path": "/Users/dan/dev/code/projects/python/gavel-ai-feat-variant-scaffolds-docs",
       "initiative": "variant-overrides"
     }
   }
