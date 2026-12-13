@@ -99,7 +99,8 @@ Usage: gavel oneshot run [OPTIONS]
                                                                                 
 ╭─ Options ────────────────────────────────────────────────────────────────────╮
 │ *  --eval              TEXT  Evaluation name [required]                      │
-│    --scenarios         TEXT  Scenario filter (e.g., 1-10)                    │
+│    --scenarios         TEXT  Run only these scenarios: 1-based positions and │
+│                              ranges (7-8, 1,3,5-9) or scenario ids           │
 │    --no-gates                Do not evaluate gates (configured or            │
 │                              --fail-under)                                   │
 │    --fail-under        TEXT  Gate: fail (exit 3) when a judge's mean is      │

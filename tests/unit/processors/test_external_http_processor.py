@@ -12,7 +12,7 @@ Tests:
 
 import json
 import logging
-from typing import Any, Callable
+from typing import Any, Callable, Dict
 
 import httpx
 import pytest
@@ -418,3 +418,61 @@ class TestExternalHttpProcessorOutcomes:
         assert result.error is None
         assert result.metadata["trace_id"] == "trace-42"
         assert captured_headers.get("X-Gavel-Trace-Id") == "trace-42"
+
+
+@pytest.mark.unit
+class TestExternalHttpProcessorResultOutput:
+    """``result.output`` is the processor output; other ``result`` fields go to metadata."""
+
+    async def _process(
+        self,
+        processor_config: ProcessorConfig,
+        monkeypatch: pytest.MonkeyPatch,
+        body: Dict[str, Any],
+    ) -> Any:
+        async def fake_send(client: Any, input_item: Any, kw: Any) -> httpx.Response:
+            return httpx.Response(200, json=body)
+
+        proc = _make_processor(processor_config)
+        monkeypatch.setattr(proc, "_send_request", fake_send)
+        return await proc.process([_remote_input()])
+
+    @pytest.mark.asyncio
+    async def test_output_field_is_the_processor_output(
+        self, processor_config: ProcessorConfig, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        result = await self._process(
+            processor_config,
+            monkeypatch,
+            {"status": "ok", "result": {"output": "hello there", "engine": "v2"}},
+        )
+        assert result.error is None
+        assert result.output == "hello there"
+        assert result.metadata["result_fields"] == {"engine": "v2"}
+
+    @pytest.mark.asyncio
+    async def test_output_field_with_issue_is_the_processor_output(
+        self, processor_config: ProcessorConfig, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        result = await self._process(
+            processor_config,
+            monkeypatch,
+            {
+                "status": "ok",
+                "result": {"output": "partial answer"},
+                "issue": {"code": "W1", "level": "warning", "message": "degraded"},
+            },
+        )
+        assert result.output == "partial answer"
+        assert result.metadata["external_outcome"] == ExternalOutcome.PROCESS_SUCCESS_WITH_ISSUE.value
+        assert "result_fields" not in result.metadata
+
+    @pytest.mark.asyncio
+    async def test_result_without_output_field_is_kept_as_json(
+        self, processor_config: ProcessorConfig, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        result = await self._process(
+            processor_config, monkeypatch, {"status": "ok", "result": {"answer": "yes"}}
+        )
+        assert json.loads(result.output) == {"answer": "yes"}
+        assert "result_fields" not in result.metadata

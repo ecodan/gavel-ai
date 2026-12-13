@@ -121,11 +121,13 @@ class ExternalHttpProcessor(InputProcessor):
 
     def _parse_response(
         self, response: httpx.Response
-    ) -> Tuple[str, Optional[ExternalOutcome], Optional[ExternalIssue]]:
+    ) -> Tuple[str, Optional[ExternalOutcome], Optional[ExternalIssue], Dict[str, Any]]:
         """
         Interpret a 2xx HTTP response body.
 
-        Returns (output_text, outcome, issue):
+        Returns (output_text, outcome, issue, result_fields); ``output_text`` is
+        ``result.output`` and ``result_fields`` the rest of ``result`` (see
+        ``ExternalResponseEnvelope.output_text``):
           - outcome None  → PROCESS_SUCCESS (no error surfaced)
           - outcome PROCESS_SUCCESS_WITH_ISSUE → 2xx with issue envelope
           - outcome PROCESS_FAILURE → envelope status == "error"
@@ -133,13 +135,13 @@ class ExternalHttpProcessor(InputProcessor):
         try:
             body = response.json()
         except (json.JSONDecodeError, ValueError):
-            return response.text, None, None
+            return response.text, None, None, {}
 
         try:
             envelope = ExternalResponseEnvelope.model_validate(body)
         except Exception:
             output = body.get("response", response.text) if isinstance(body, dict) else response.text
-            return str(output), None, None
+            return str(output), None, None, {}
 
         if envelope.status == "error":
             issue_text = (
@@ -147,14 +149,18 @@ class ExternalHttpProcessor(InputProcessor):
                 if envelope.issue
                 else "external system reported status=error"
             )
-            return "", ExternalOutcome.PROCESS_FAILURE, envelope.issue
+            return "", ExternalOutcome.PROCESS_FAILURE, envelope.issue, {}
 
         if envelope.issue is not None:
-            result_text = json.dumps(envelope.result) if envelope.result else ""
-            return result_text, ExternalOutcome.PROCESS_SUCCESS_WITH_ISSUE, envelope.issue
+            return (
+                envelope.output_text(),
+                ExternalOutcome.PROCESS_SUCCESS_WITH_ISSUE,
+                envelope.issue,
+                envelope.result_fields(),
+            )
 
-        result_text = json.dumps(envelope.result) if envelope.result else response.text
-        return result_text, None, None
+        output_text: str = envelope.output_text() if envelope.result else response.text
+        return output_text, None, None, envelope.result_fields()
 
     # ------------------------------------------------------------------
     # Main execution
@@ -208,7 +214,9 @@ class ExternalHttpProcessor(InputProcessor):
                             metadata=aggregated_metadata,
                         )
 
-                    output, outcome, issue = self._parse_response(response)
+                    output, outcome, issue, fields = self._parse_response(response)
+                    if fields:
+                        aggregated_metadata["result_fields"] = fields
 
                     if outcome is not None:
                         tier = classify_external_outcome(

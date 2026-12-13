@@ -386,6 +386,7 @@ gavel oneshot list --eval <name>
 ```bash
 gavel oneshot run --eval <name> --scenarios 1-5
 ```
+`--scenarios` takes 1-based positions and ranges (`7-8`, `1,3,5-9`) or scenario ids (`clip-07`), comma-separated. A bad selection exits 2 before anything runs.
 
 If the run fails, go to §10.
 

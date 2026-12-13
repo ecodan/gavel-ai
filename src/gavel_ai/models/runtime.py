@@ -12,6 +12,7 @@ Defines Pydantic models for:
 - Manifest: Run manifest with metadata for reproducibility
 """
 
+import json
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional, Union
 
@@ -128,6 +129,26 @@ class ExternalResponseEnvelope(BaseModel):
     metadata: Dict[str, Any] = Field(default_factory=dict, description="timing_ms, turns, custom fields")
     issue: Optional[ExternalIssue] = Field(None, description="Present when status carries an error/warning")
     trace_id: Optional[str] = Field(None, description="Echo of the inbound trace_id, for correlation/debugging on the system-under-test side")
+
+    def output_text(self) -> str:
+        """The system's output as stored in ``processor_output``.
+
+        ``result.output`` when present (a non-string value is JSON-encoded); otherwise the
+        whole ``result`` as JSON, for subjects that return structured results without an
+        ``output`` field; ``""`` when there is no result.
+        """
+        if not self.result:
+            return ""
+        if "output" in self.result:
+            value: Any = self.result["output"]
+            return value if isinstance(value, str) else json.dumps(value)
+        return json.dumps(self.result)
+
+    def result_fields(self) -> Dict[str, Any]:
+        """Fields of ``result`` other than ``output``; empty when ``output`` is absent."""
+        if not self.result or "output" not in self.result:
+            return {}
+        return {k: v for k, v in self.result.items() if k != "output"}
 
 
 class ExternalTaskRequest(BaseModel):

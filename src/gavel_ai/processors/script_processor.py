@@ -328,8 +328,10 @@ class ScriptInputProcessor(InputProcessor):
                         self.abort_on_process_error,
                         self.adapter,
                     )
-                    result_text = json.dumps(envelope.result) if envelope.result else ""
+                    result_text = envelope.output_text()
                     issue: ExternalIssue = envelope.issue
+                    if envelope.result_fields():
+                        aggregated_metadata["result_fields"] = envelope.result_fields()
                     aggregated_metadata.update({
                         "returncode": returncode,
                         "external_outcome": ExternalOutcome.PROCESS_SUCCESS_WITH_ISSUE.value,
@@ -351,11 +353,13 @@ class ScriptInputProcessor(InputProcessor):
 
                 # Clean success
                 aggregated_metadata["returncode"] = returncode
-                result_text = json.dumps(envelope.result) if envelope.result else ""
+                result_text = envelope.output_text()
                 all_outputs.append(result_text)
 
                 if envelope.metadata:
                     aggregated_metadata.update(envelope.metadata)
+                if envelope.result_fields():
+                    aggregated_metadata["result_fields"] = envelope.result_fields()
 
         combined_output = (
             "\n\n".join(all_outputs)

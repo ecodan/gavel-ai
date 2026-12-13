@@ -15,7 +15,7 @@ from rich.text import Text
 
 from gavel_ai.cli.common import resolve_eval_root, run_async
 from gavel_ai.cli.compare_tables import print_compare, print_compare_header
-from gavel_ai.cli.exit_codes import EXIT_ERROR, exit_code_for
+from gavel_ai.cli.exit_codes import EXIT_ERROR, EXIT_USAGE, exit_code_for
 from gavel_ai.cli.scaffolding import generate_all_templates
 from gavel_ai.cli.stats_tables import (
     STATS_UNAVAILABLE,
@@ -282,7 +282,9 @@ def _print_gate_section(run_ctx: LocalRunContext, eval_ctx: LocalFileSystemEvalC
 def run(
     eval_name: str = typer.Option(..., "--eval", help="Evaluation name"),
     scenarios: Optional[str] = typer.Option(
-        None, "--scenarios", help="Scenario filter (e.g., 1-10)"
+        None,
+        "--scenarios",
+        help="Run only these scenarios: 1-based positions and ranges (7-8, 1,3,5-9) or scenario ids",
     ),
     no_gates: _NoGatesOption = False,
     fail_under: _FailUnderOption = None,
@@ -296,7 +298,11 @@ def run(
     app_logger.info(f"OneShot Evaluation '{eval_name}' started")
 
     resolved_root: Path = resolve_eval_root(eval_root)
-    eval_ctx = LocalFileSystemEvalContext(eval_name=eval_name, eval_root=resolved_root)
+    eval_ctx = LocalFileSystemEvalContext(
+        eval_name=eval_name, eval_root=resolved_root, scenario_filter=scenarios
+    )
+    if scenarios is not None:
+        _check_scenario_filter(eval_ctx)
 
     workflow = OneShotWorkflow(eval_ctx, app_logger)
     try:
@@ -322,8 +328,21 @@ def run(
         raise typer.Exit(code=code)
 
 
+def _check_scenario_filter(eval_ctx: LocalFileSystemEvalContext) -> None:
+    """Resolve ``--scenarios`` before the run starts; a bad filter is a usage error (exit 2)."""
+    try:
+        selected: List[Any] = eval_ctx.scenarios.read()
+    except ValidationError as e:
+        err_console.print(f"[bold red]Error:[/bold red] {e}", highlight=False)
+        raise typer.Exit(code=EXIT_USAGE) from None
+    except (ConfigError, ResourceNotFoundError):
+        return  # reported by the workflow's validation step with the usual error panel
+    ids: str = ", ".join(s.scenario_id for s in selected)
+    console.print(f"Running {len(selected)} selected scenario(s): {ids}", highlight=False)
+
+
 _STALE_ON_REJUDGE: Tuple[str, ...] = ("gates.json", "compare_*.json", "compare_*.md")
-_PRESERVED_MANIFEST_FIELDS: Tuple[str, ...] = ("timestamp", "duration_seconds")
+_PRESERVED_MANIFEST_FIELDS: Tuple[str, ...] = ("timestamp", "duration_seconds", "scenario_filter")
 
 
 def _remove_stale_artifacts(run_dir: Path) -> List[str]:
