@@ -491,8 +491,7 @@ def generate_autotune_templates(eval_root: Path, eval_name: str) -> None:
     adjusts the ``tuning`` block for their use case.
     """
     create_directory_structure(eval_root, eval_name)
-    # External variants are labels: agents.json only carries the judge models.
-    generate_agents_config(eval_root, eval_name, include_agents=eval_type != "external")
+    generate_agents_config(eval_root, eval_name)
 
     eval_config: Dict[str, Any] = {
         "workflow_type": "autotune",
