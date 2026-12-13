@@ -30,6 +30,7 @@ from gavel_ai.core.steps.base import (
     Step,
     StepPhase,
 )
+from gavel_ai.core.variants import VARIANTS_SNAPSHOT_FILE
 from gavel_ai.models.runtime import (
     DeterministicRunResult,
     JudgedRecord,
@@ -145,7 +146,7 @@ class ReportRunnerStep(Step):
                 run_dir,
                 eval_config.stats,
                 write=True,
-                variants=list(eval_config.variants),
+                variants=eval_config.variant_ids(),
                 force=True,
                 fallback_eval_config=eval_config,
                 log=self.logger,
@@ -222,6 +223,10 @@ class ReportRunnerStep(Step):
                 "eval_config": run_dir / ".config" / "eval_config.json",
             }
 
+            variants_path = run_dir / ".config" / VARIANTS_SNAPSHOT_FILE
+            if variants_path.exists():
+                config_files_for_hash["variants"] = variants_path
+
             scenarios_path = run_dir / ".config" / "scenarios.json"
             if scenarios_path.exists():
                 config_files_for_hash["scenarios"] = scenarios_path
@@ -264,7 +269,7 @@ class ReportRunnerStep(Step):
                 "eval_name": run_context.eval_context.eval_name,
                 "config_hash": config_hash,
                 "scenario_count": scenario_count,
-                "variant_count": len(eval_config.variants),
+                "variant_count": len(eval_config.variant_ids()),
                 "trials": max((r.trial for r in processor_results), default=0) + 1,
                 "gavel_version": gavel_ai.__version__,
                 "judge_count": judge_count,

@@ -23,15 +23,15 @@ next_section: "## Partition: feat/variant-resolver"
 
 ## Partition: feat/variant-resolver
 
-- [ ] Add the string-variant regression test first: capture external http and script request payloads and `results_raw.jsonl` fields (minus timestamps/timings) for a string-variant run, and a local run's model settings and rendered prompts via a patched `ProviderFactory` (FR-3, FR-4) <!-- id: 1 -->
-- [ ] `VariantSpec` (`overrides` aliased `set`, `extra="forbid"`, `serialize_by_alias`), `variants: List[Union[str, VariantSpec]]`, `EvalConfig.variant_ids()`, inline id charset (FR-1, ADR-7) <!-- id: 2 -->
-- [ ] `core/variants.py`: local and external views, allowed paths per protocol, apply `set`, value validation (command list, timeout > 0, env strings, prompt exists), close-match suggestions (FR-2, ADR-1) <!-- id: 3 -->
-- [ ] `resolve_variants()`: string semantics identical to today (`_models` first, agent merge), inline base `agent`/`model`, external variants without a model, identical-variant rejection, `VariantConfigError` collecting all problems (FR-3, ADR-2, ADR-3) <!-- id: 4 -->
-- [ ] Unit tests for tasks 2-4: every acceptance and rejection case, table-driven <!-- id: 5 -->
-- [ ] `ValidatorStep` validates variants through the resolver; duplicates, `stats.reference_variant` and gate `variant` by id; seed warning from resolved parameters; autotune `prompt` override rejection (FR-2, FR-6) <!-- id: 6 -->
-- [ ] `variant_ids_from_snapshot()` replacing both `_snapshot_variants`; switch `report_runner`, `report_input`, `oneshot.py` variant order to `variant_ids()`; test stats/compare/report on a snapshot with inline variants and on existing fixtures (FR-5, ADR-6) <!-- id: 7 -->
-- [ ] Snapshot `.config/variants.json` (configured values, `provider_auth` omitted) and include it in `config_hash`; tests (FR-5) <!-- id: 8 -->
-- [ ] Reflect; full suite green; ruff; mypy shows no new errors <!-- id: 9 -->
+- [x] Add the string-variant regression test first: capture external http and script request payloads and `results_raw.jsonl` fields (minus timestamps/timings) for a string-variant run, and a local run's model settings and rendered prompts via a patched `ProviderFactory` (FR-3, FR-4) <!-- id: 1 -->
+- [x] `VariantSpec` (`overrides` aliased `set`, `extra="forbid"`, `serialize_by_alias`), `variants: List[Union[str, VariantSpec]]`, `EvalConfig.variant_ids()`, inline id charset (FR-1, ADR-7) <!-- id: 2 -->
+- [x] `core/variants.py`: local and external views, allowed paths per protocol, apply `set`, value validation (command list, timeout > 0, env strings, prompt exists), close-match suggestions (FR-2, ADR-1) <!-- id: 3 -->
+- [x] `resolve_variants()`: string semantics identical to today (`_models` first, agent merge), inline base `agent`/`model`, external variants without a model, identical-variant rejection, `VariantConfigError` collecting all problems (FR-3, ADR-2, ADR-3) <!-- id: 4 -->
+- [x] Unit tests for tasks 2-4: every acceptance and rejection case, table-driven <!-- id: 5 -->
+- [x] `ValidatorStep` validates variants through the resolver; duplicates, `stats.reference_variant` and gate `variant` by id; seed warning from resolved parameters; autotune `prompt` override rejection (FR-2, FR-6) <!-- id: 6 -->
+- [x] `variant_ids_from_snapshot()` replacing both `_snapshot_variants`; switch `report_runner`, `report_input`, `oneshot.py` variant order to `variant_ids()`; test stats/compare/report on a snapshot with inline variants and on existing fixtures (FR-5, ADR-6) <!-- id: 7 -->
+- [x] Snapshot `.config/variants.json` (configured values, `provider_auth` omitted) and include it in `config_hash`; tests (FR-5) <!-- id: 8 -->
+- [x] Reflect; full suite green; ruff; mypy shows no new errors <!-- id: 9 -->
 
 ## Partition: feat/variant-execution
 

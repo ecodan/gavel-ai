@@ -71,7 +71,7 @@ def _load_run_stats(
             run_dir,
             eval_config.stats,
             write=False,
-            variants=list(eval_config.variants),
+            variants=eval_config.variant_ids(),
             fallback_eval_config=eval_config,
             log=log,
         )
@@ -129,7 +129,7 @@ def build_report_input(
         "timestamp": timestamp,
         "config_hash": manifest.get("config_hash", "unknown"),
         "scenario_count": distinct_scenarios,
-        "variant_count": len(eval_config.variants),
+        "variant_count": len(eval_config.variant_ids()),
         "trials": trials,
         "eval_type": "oneshot",
         "input_source": input_source,

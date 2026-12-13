@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field, ValidationError
 from gavel_ai.core import stats
 from gavel_ai.core.judge_specs import JudgeSpec, load_judge_specs
 from gavel_ai.core.score_table import PopulationSample, ScoreTable, load_score_table
+from gavel_ai.core.variants import variant_ids_from_snapshot
 from gavel_ai.judges.deterministic_metric import REGRESSION_METRICS, compute_population_metric
 from gavel_ai.models.config import EvalConfig, StatsConfig
 from gavel_ai.storage.utils import atomic_write_text
@@ -793,15 +794,6 @@ def _read_raw_records(run_dir: Path) -> Optional[List[Dict[str, Any]]]:
     return [json.loads(line) for line in raw.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def _snapshot_variants(run_dir: Path) -> List[str]:
-    snapshot = run_dir / ".config" / "eval_config.json"
-    if snapshot.exists():
-        variants: Any = json.loads(snapshot.read_text(encoding="utf-8")).get("variants")
-        if isinstance(variants, list):
-            return [str(v) for v in variants]
-    return []
-
-
 def _stale(stats_file: Path, run_dir: Path) -> bool:
     """True when a scoring input is newer than ``run_stats.json`` (e.g. a re-judge)."""
     mtime: float = stats_file.stat().st_mtime
@@ -848,7 +840,7 @@ def load_or_compute_run_stats(
 
     table: ScoreTable = load_score_table(run_dir)
     raw: Optional[List[Dict[str, Any]]] = _read_raw_records(run_dir)
-    order: List[str] = list(variants) if variants else _snapshot_variants(run_dir)
+    order: List[str] = list(variants) if variants else variant_ids_from_snapshot(run_dir)
     for source in (raw or []):
         if source["variant_id"] not in order:
             order.append(source["variant_id"])

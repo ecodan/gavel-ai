@@ -189,6 +189,12 @@ parameters instead of re-merging.
 **Rationale:** Three copies of the lookup already disagree (brownfield notes). One resolver
 removes a class of "validated but fails at run time" bugs, including the external-variant one.
 
+**As built (P1):** Resolving also validates each string variant's `_models` entry as a
+`ModelDefinition`, so an incomplete entry now fails in `ValidatorStep` (previously it raised
+a raw pydantic error in the processor). `ValidatorStep` requires a `_models` section only for
+local evals. It keeps its own duplicate-id check (message `duplicate variants [...]`) ahead of
+the resolver, which also reports duplicates in the indexed form.
+
 **Affects:** `core/variants.py`, `validator.py`, `scenario_processor.py`.
 
 ---
@@ -247,7 +253,8 @@ the same resolver output. `config_hash` covers it when present. `EvalConfig.vari
 returns ids in config order; `variant_ids_from_snapshot(run_dir)` returns them from a past
 run's `.config/eval_config.json` (strings or objects) and is used by `run_stats` and `compare`.
 Live-config callers that pass variant order (`report_runner`, `report_input`, `oneshot.py`)
-switch to `variant_ids()`. `context.model_variant` joins ids.
+switch to `variant_ids()`. `context.model_variant` joins ids (done in P2 with the processor
+loop; P1 leaves `scenario_processor.py` untouched).
 
 **Rationale:** Required once entries can be objects (`str(v)` would yield a dict repr), and it
 keeps past runs self-describing. Reading the snapshot instead of the live config in `judge` /
@@ -264,7 +271,14 @@ variants need and leaves the rest as is.
 **Decision:** A variant's id is the string, or `VariantSpec.id`. Ids must be unique and match
 `^[A-Za-z0-9][A-Za-z0-9._:-]*$` for inline variants (string variants keep today's rules, so
 existing model keys with `/` or `@` still work). Two variants whose resolved effective configs
-are equal (canonical JSON of the view) are rejected, naming both ids.
+are equal (canonical JSON of the view) are rejected, naming both ids, when at least one of
+them is inline: two string variants keep their old meaning (two external labels on one SUT
+legitimately differ only by the stamped `metadata.variant_id`; two agents on one model differ
+by record label).
+
+The inline id charset and unknown keys are rejected when `EvalConfig` parses; `agent`+`model`
+and duplicate ids are rejected by `resolve_variants` (reported by `ValidatorStep`) so the
+message can name the variant index.
 
 **Rationale:** Ids become filenames-adjacent labels in reports and gate rules; a conservative
 charset for the new form avoids surprises without breaking existing configs. Identical arms
@@ -292,11 +306,13 @@ VariantEntry = Union[str, VariantSpec]
 @dataclass(frozen=True)
 class LocalVariant:                      # core/variants.py
     id: str
+    model_key: str                       # _models key the model comes from (snapshot "model")
     model_def: ModelDefinition
     model_version: Optional[str]
     prompt_ref: str                      # "name:version" or "name:latest"
     label: str                           # record test_subject, as today
     source: VariantEntry
+    base_agent: Optional[str] = None     # agent whose model_parameters were merged
 
 @dataclass(frozen=True)
 class ExternalVariant:
@@ -310,6 +326,9 @@ ResolvedVariant = Union[LocalVariant, ExternalVariant]
 class VariantConfigError(ConfigError):
     problems: List[str]                  # one line each, "variants[i] \"id\": ..."
 ```
+
+In `variants.json`, a string variant has `kind: "string"`, `set: {}` and `base`
+`{"model": key}` or `{"agent": key}` (local) or `null` (external).
 
 `.config/variants.json`:
 
@@ -408,6 +427,13 @@ class EvalConfig:
     def variant_ids(self) -> List[str]: ...
 ```
 
+Also in `core/variants.py` (as built in P1, for P2/P3): `describe_variant(v) -> str` (the
+run-log line; masks `headers`/`auth`/`env` values), `build_variants_snapshot(variants) -> dict`
+(the `variants.json` document), `effective_config(v) -> dict` (the `resolved` view),
+`prompt_ref_of(name) -> str` (`name` -> `name:latest`), `VARIANTS_SNAPSHOT_FILE`.
+`LocalRunContext` skips `variants.json` (run-log warning) when variants do not resolve;
+`ValidatorStep` then fails the run.
+
 ### Backward Compatibility
 
 String-variant configs validate, resolve and execute as before. External string variants no
@@ -449,7 +475,8 @@ class VariantConfigError(ConfigError):
 Real tmp eval dirs and real contexts; patch only `ProviderFactory` (project convention).
 Resolver tests are table-driven over valid and invalid `set` maps. One regression test captures
 the exact request payloads and `results_raw.jsonl` of a string-variant external run before and
-after the change.
+after the change (`tests/integration/test_string_variant_regression.py`; external records are
+pinned except `model_version`, which ADR-3 makes `null`).
 
 **Coverage expectations:** every rejection branch in `core/variants.py` has a test; script
 `env`/`timeout` have subprocess tests with a fixture script that echoes its env.
