@@ -39,6 +39,28 @@ from gavel_ai.processors.prompt_processor import PromptInputProcessor
 from gavel_ai.processors.script_processor import ScriptInputProcessor
 
 
+
+def _stamp_variant(inputs: List[Input], variant_id: str) -> List[Input]:
+    """Return copies of external inputs whose request metadata carries ``variant_id``.
+
+    Lets a single external system under test (script or http) tell which variant a
+    request is for, so one run can compare engines. Gavel's value overrides any
+    ``variant_id`` a scenario's own metadata may define. Other input types pass through.
+    """
+    stamped: List[Input] = []
+    for item in inputs:
+        if isinstance(item, RemoteSystemInput):
+            body: Dict[str, Any] = dict(item.body or {})
+            body["metadata"] = {**(body.get("metadata") or {}), "variant_id": variant_id}
+            stamped.append(item.model_copy(update={"body": body}))
+        elif isinstance(item, ScriptSystemInput):
+            payload: Dict[str, Any] = dict(item.request_payload)
+            payload["metadata"] = {**(payload.get("metadata") or {}), "variant_id": variant_id}
+            stamped.append(item.model_copy(update={"request_payload": payload}))
+        else:
+            stamped.append(item)
+    return stamped
+
 def _make_output_record(
     proc_result: ProcessorResult,
     input_item: Input,
@@ -438,6 +460,7 @@ class ScenarioProcessorStep(Step):
 
                 return _spool_result
 
+            variant_inputs: List[Input] = _stamp_variant(inputs, variant)
             for trial in range(trials):
                 label: str = f"{variant} trial {trial + 1}/{trials}" if trials > 1 else variant
                 executor = Executor(
@@ -447,7 +470,7 @@ class ScenarioProcessorStep(Step):
                     test_subject=test_subject,
                     variant_id=label,
                 )
-                await executor.execute(inputs, on_result=_spool_for(trial))
+                await executor.execute(variant_inputs, on_result=_spool_for(trial))
 
         # Store results in context for downstream steps
         context.processor_results = all_records
