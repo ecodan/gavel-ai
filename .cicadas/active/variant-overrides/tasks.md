@@ -35,14 +35,14 @@ next_section: "## Partition: feat/variant-resolver"
 
 ## Partition: feat/variant-execution
 
-- [ ] Extract the http and script input builders into functions of a resolved config, keeping `ConfigError` texts (FR-4, ADR-5) <!-- id: 10 -->
-- [ ] `ScenarioProcessorStep` loops over `ResolvedVariant`s: local uses the variant's `model_def` and `prompt_ref`; external builds inputs from the variant's config with `custom_config` = variant config; `model_version` null for external; `context.model_variant` joins ids; per-variant INFO line (FR-3, FR-4, ADR-3) <!-- id: 11 -->
-- [ ] Render prompts once per distinct `prompt_ref` with placeholder validation per ref (ADR-4) <!-- id: 12 -->
-- [ ] `ScriptSystemInput.env`; `_run_subprocess` merges it over `os.environ`; per-variant `ProcessorConfig.timeout_seconds` from `config.timeout` (FR-4, ADR-5) <!-- id: 13 -->
-- [ ] Conversational step rejects inline variants with a named error (FR-6) <!-- id: 14 -->
-- [ ] Tests: local model/temperature/prompt variants; external script `env` variants with an env-echo fixture; external http endpoint variants; label-only external variants; script timeout; P1 regression test unchanged and green <!-- id: 15 -->
-- [ ] Update tests that asserted the removed external-variant model requirement, noting each in Reflect <!-- id: 16 -->
-- [ ] Reflect; full suite green; ruff; mypy shows no new errors <!-- id: 17 -->
+- [x] Extract the http and script input builders into functions of a resolved config, keeping `ConfigError` texts (FR-4, ADR-5) <!-- id: 10 -->
+- [x] `ScenarioProcessorStep` loops over `ResolvedVariant`s: local uses the variant's `model_def` and `prompt_ref`; external builds inputs from the variant's config with `custom_config` = variant config; `model_version` null for external; `context.model_variant` joins ids; per-variant INFO line (FR-3, FR-4, ADR-3) <!-- id: 11 -->
+- [x] Render prompts once per distinct `prompt_ref` with placeholder validation per ref (ADR-4) <!-- id: 12 -->
+- [x] `ScriptSystemInput.env`; `_run_subprocess` merges it over `os.environ`; per-variant `ProcessorConfig.timeout_seconds` from `config.timeout` (FR-4, ADR-5) <!-- id: 13 -->
+- [x] Conversational step rejects inline variants with a named error (FR-6) <!-- id: 14 -->
+- [x] Tests: local model/temperature/prompt variants; external script `env` variants with an env-echo fixture; external http endpoint variants; label-only external variants; script timeout; P1 regression test unchanged and green <!-- id: 15 -->
+- [x] Update tests that asserted the removed external-variant model requirement, noting each in Reflect <!-- id: 16 -->
+- [x] Reflect; full suite green; ruff; mypy shows no new errors <!-- id: 17 -->
 
 ## Partition: feat/variant-scaffolds-docs
 
