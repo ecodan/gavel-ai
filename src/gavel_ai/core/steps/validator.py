@@ -15,7 +15,7 @@ import difflib
 import json
 import logging
 from collections import Counter
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, cast
 
 from gavel_ai.core.contexts import RunContext
 from gavel_ai.core.exceptions import ConfigError, ValidationError
@@ -350,7 +350,7 @@ class ValidatorStep(Step):
         # 6. Variants resolve (paths, values, bases, identical arms; autotune prompt guard)
         #    through the same resolver the processor uses, before any model is called.
         resolved: List[ResolvedVariant] = self._resolve_variants(
-            eval_config, agents_config, context, errors, warnings
+            cast(EvalConfig, eval_config), agents_config, context, errors, warnings
         )
 
         # 6b. Seeded variants repeat identical samples across trials

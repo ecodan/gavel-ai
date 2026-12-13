@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, cast
 
 from gavel_ai.core.adapters.backends import LocalStorageBackend
 from gavel_ai.core.adapters.data_sources import (
@@ -624,7 +624,9 @@ class LocalRunContext(RunContext):
         agents_snapshot.write(agents_content)
 
         # Resolved variants (configured values; provider_auth omitted), covered by config_hash
-        self._snapshot_variants(eval_config_content, agents_content, config_snapshot_dir)
+        self._snapshot_variants(
+            cast(EvalConfig, eval_config_content), agents_content, config_snapshot_dir
+        )
 
         # Copy scenarios
         scenarios_content = self._eval_ctx.scenarios.read()
