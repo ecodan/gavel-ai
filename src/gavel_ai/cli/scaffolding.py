@@ -9,8 +9,16 @@ from gavel_ai.core.exceptions import ConfigError
 from gavel_ai.scaffolds._materialize import _materialize
 
 
-def generate_agents_config(eval_root: Path, eval_name: str) -> None:
-    """Generate agents.json template with sensible defaults."""
+def generate_agents_config(eval_root: Path, eval_name: str, include_agents: bool = True) -> None:
+    """Generate agents.json template with sensible defaults.
+
+    Args:
+        eval_root: Root directory for evaluations.
+        eval_name: Name of the evaluation.
+        include_agents: Include the agent entries (``claude_haiku``, ``assistant_agent``)
+            that local variants refer to. External scaffolds pass ``False``: their variants
+            are labels, so ``agents.json`` only holds the ``_models`` judges use.
+    """
     agents_config: Dict[str, Any] = {
         "_models": {
             "claude-haiku": {
@@ -31,6 +39,8 @@ def generate_agents_config(eval_root: Path, eval_name: str) -> None:
         "claude_haiku": {"model_id": "claude-haiku", "prompt": "assistant:v1"},
         "assistant_agent": {"model_id": "claude-haiku", "prompt": "assistant:v1"},
     }
+    if not include_agents:
+        agents_config = {"_models": agents_config["_models"]}
 
     output_file = eval_root / eval_name / "config" / "agents.json"
     output_file.parent.mkdir(parents=True, exist_ok=True)
@@ -481,7 +491,8 @@ def generate_autotune_templates(eval_root: Path, eval_name: str) -> None:
     adjusts the ``tuning`` block for their use case.
     """
     create_directory_structure(eval_root, eval_name)
-    generate_agents_config(eval_root, eval_name)
+    # External variants are labels: agents.json only carries the judge models.
+    generate_agents_config(eval_root, eval_name, include_agents=eval_type != "external")
 
     eval_config: Dict[str, Any] = {
         "workflow_type": "autotune",
@@ -640,7 +651,10 @@ def _generate_external_templates(eval_root: Path, eval_name: str, protocol: str 
             "with judges=[] to avoid double-judging)."
         ),
         "test_subjects": ordered_subjects,
-        "variants": ["claude_haiku"],
+        # External variants are labels (no _models/agent entry). To compare configurations
+        # of the subject in one run, use inline variants, e.g.
+        # {"id": "fast", "set": {"config.env.ENGINE": "fast", "config.timeout": 30}}.
+        "variants": ["baseline"],
         "scenarios": {
             "source": "file.local",
             "name": "scenarios.json",
@@ -711,7 +725,8 @@ def generate_all_templates(
         ConfigError: If template name is not recognized.
     """
     create_directory_structure(eval_root, eval_name)
-    generate_agents_config(eval_root, eval_name)
+    # External variants are labels: agents.json only carries the judge models.
+    generate_agents_config(eval_root, eval_name, include_agents=eval_type != "external")
 
     if eval_type == "external":
         # External SUT eval — script protocol is active (test_subjects[0]) by
