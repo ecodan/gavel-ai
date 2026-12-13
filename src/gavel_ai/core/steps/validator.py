@@ -3,9 +3,9 @@ Validator step for OneShot workflow.
 
 Validates all configurations before execution:
 - eval_config loadable and valid
-- agents.json exists and has _models + subject_agent
+- agents.json exists (and has _models for local evals)
 - scenarios list not empty
-- subject_agent model_id resolves in _models
+- variants resolve through core/variants.py (the resolver the processor uses)
 - prompts exist for referenced test_subjects
 
 Per Tech Spec 3.9: Extracted from run() lines 126-143.
@@ -22,6 +22,12 @@ from gavel_ai.core.exceptions import ConfigError, ValidationError
 from gavel_ai.core.judge_specs import build_judge_specs
 from gavel_ai.core.steps.base import Step, StepPhase, ValidationResult
 from gavel_ai.core.steps.judge_runner import find_varying_placeholders, prepare_judge_configs
+from gavel_ai.core.variants import (
+    LocalVariant,
+    ResolvedVariant,
+    VariantConfigError,
+    resolve_variants,
+)
 from gavel_ai.judges.judge_registry import JudgeRegistry
 from gavel_ai.models.config import EvalConfig, get_trials
 
@@ -62,15 +68,15 @@ class ValidatorStep(Step):
         errors: List[str],
         warnings: List[str],
     ) -> None:
-        """Reject duplicate variants and duplicate judge ids across all test_subjects."""
+        """Reject duplicate variant ids and duplicate judge ids across all test_subjects."""
         dup_variants: List[str] = sorted(
-            v for v, n in Counter(eval_config.variants).items() if n > 1
+            v for v, n in Counter(eval_config.variant_ids()).items() if n > 1
         )
         if dup_variants:
             self._fail(
                 context, errors, warnings,
                 f"duplicate variants {dup_variants} in eval_config.variants",
-                "List each variant once; variant keys identify records",
+                "List each variant once; variant ids identify records",
             )
         judge_ids: Counter = Counter(
             judge.judge_id
@@ -135,11 +141,11 @@ class ValidatorStep(Step):
                     f"{path}.judge: unknown judge '{rule.judge}' (configured: {', '.join(judge_ids) or 'none'})",
                     "Use the judge's name (external judges: system_id)",
                 )
-            if rule.variant is not None and rule.variant not in eval_config.variants:
+            if rule.variant is not None and rule.variant not in eval_config.variant_ids():
                 self._fail(
                     context, errors, warnings,
-                    f"{path}.variant: '{rule.variant}' is not in variants {list(eval_config.variants)}",
-                    "Use one of the configured variants",
+                    f"{path}.variant: '{rule.variant}' is not in variants {eval_config.variant_ids()}",
+                    "Use one of the configured variant ids",
                 )
             if rule.min_pass_rate is not None and thresholds.get(rule.judge) is None:
                 self._fail(
@@ -149,30 +155,50 @@ class ValidatorStep(Step):
                 )
 
     def _warn_trials_with_seed(
-        self, eval_config: EvalConfig, agents_config: Dict[str, Any], warnings: List[str]
+        self, eval_config: EvalConfig, resolved: List[ResolvedVariant], warnings: List[str]
     ) -> None:
-        """Warn when trials > 1 and a variant's merged model_parameters pins a seed."""
+        """Warn when trials > 1 and a variant's resolved model_parameters pins a seed."""
         if get_trials(eval_config) <= 1:
             return
-        models: Dict[str, Any] = agents_config.get("_models", {})
-        for variant in eval_config.variants:
-            params: Dict[str, Any] = {}
-            if variant in models:
-                params = dict(models[variant].get("model_parameters") or {})
-            elif variant in agents_config and isinstance(agents_config[variant], dict):
-                agent: Dict[str, Any] = agents_config[variant]
-                base: Dict[str, Any] = models.get(agent.get("model_id"), {})
-                params = {
-                    **(base.get("model_parameters") or {}),
-                    **(agent.get("model_parameters") or {}),
-                }
-            if "seed" in params:
+        for variant in resolved:
+            if isinstance(variant, LocalVariant) and "seed" in variant.model_def.model_parameters:
                 msg = (
-                    f"Variant '{variant}' sets model_parameters.seed with trials > 1 - "
+                    f"Variant '{variant.id}' sets model_parameters.seed with trials > 1 - "
                     "trials may return identical samples, understating run-to-run variance"
                 )
                 warnings.append(msg)
                 self.logger.warning(msg)
+
+    def _resolve_variants(
+        self,
+        eval_config: EvalConfig,
+        agents_config: Dict[str, Any],
+        context: RunContext,
+        errors: List[str],
+        warnings: List[str],
+    ) -> List[ResolvedVariant]:
+        """Resolve every variant with the processor's resolver; report all problems at once."""
+
+        def prompt_exists(prompt_ref: str) -> bool:
+            try:
+                context.eval_context.get_prompt(prompt_ref)
+            except Exception:  # noqa: BLE001 - any lookup failure means "not found"
+                return False
+            return True
+
+        try:
+            return resolve_variants(eval_config, agents_config, prompt_exists)
+        except VariantConfigError as e:
+            for problem in e.problems:
+                self.logger.error(problem)
+            errors.extend(e.problems)
+            context.validation_result = ValidationResult(
+                is_valid=False, errors=errors, warnings=warnings
+            )
+            raise ConfigError(
+                f"Validation failed: {'; '.join(e.problems)} - "
+                "Fix the variants in eval_config.json (see docs/specs/schema-configs.md)"
+            ) from e
 
     def _validate_judges(
         self,
@@ -273,9 +299,9 @@ class ValidatorStep(Step):
                 f"Validation failed: {errors[0]} - Check agents.json exists and is valid"
             ) from e
 
-        # 3. Validate _models section exists
+        # 3. Validate _models section exists (external variants are labels: no model needed)
         models = agents_config.get("_models", {})
-        if not models:
+        if not models and eval_config.test_subject_type == "local":
             errors.append("agents.json missing '_models' section")
             context.validation_result = ValidationResult(
                 is_valid=False, errors=errors, warnings=warnings
@@ -306,48 +332,29 @@ class ValidatorStep(Step):
                 "Validation failed: eval_config missing 'variants' - Add at least one variant"
             )
 
-        # 5b. Variant keys and judge ids must be unique (they are record identity)
+        # 5b. Variant ids and judge ids must be unique (they are record identity)
         self._check_identity_uniqueness(eval_config, context, errors, warnings)
 
-        # 5b'. The statistics reference variant must be one of the variants
+        # 5b'. The statistics reference variant must be one of the variant ids
         reference: Optional[str] = eval_config.stats.reference_variant
-        if reference is not None and reference not in eval_config.variants:
+        if reference is not None and reference not in eval_config.variant_ids():
             self._fail(
                 context,
                 errors,
                 warnings,
                 f"stats.reference_variant '{reference}' is not in variants "
-                f"{list(eval_config.variants)}",
-                "Set stats.reference_variant to one of the configured variants",
+                f"{eval_config.variant_ids()}",
+                "Set stats.reference_variant to one of the configured variant ids",
             )
 
-        # 5c. Seeded variants repeat identical samples across trials
-        self._warn_trials_with_seed(eval_config, agents_config, warnings)
+        # 6. Variants resolve (paths, values, bases, identical arms; autotune prompt guard)
+        #    through the same resolver the processor uses, before any model is called.
+        resolved: List[ResolvedVariant] = self._resolve_variants(
+            eval_config, agents_config, context, errors, warnings
+        )
 
-        # 6. Validate variants resolve to models or agents (local evals only)
-        if eval_config.test_subject_type == "local":
-            for variant in eval_config.variants:
-                if variant not in models:
-                    if variant not in agents_config:
-                        errors.append(f"variant '{variant}' not found in _models or agents")
-                        context.validation_result = ValidationResult(
-                            is_valid=False, errors=errors, warnings=warnings
-                        )
-                        raise ConfigError(
-                            f"Validation failed: variant '{variant}' not in _models or agents - "
-                            f"Add '{variant}' to _models or define as agent"
-                        )
-                    agent = agents_config.get(variant, {})
-                    model_id = agent.get("model_id")
-                    if not model_id or model_id not in models:
-                        errors.append(f"agent '{variant}' model_id not found in _models")
-                        context.validation_result = ValidationResult(
-                            is_valid=False, errors=errors, warnings=warnings
-                        )
-                        raise ConfigError(
-                            f"Validation failed: agent '{variant}' model_id not in _models - "
-                            f"Add or fix model_id in agents.json"
-                        )
+        # 6b. Seeded variants repeat identical samples across trials
+        self._warn_trials_with_seed(eval_config, resolved, warnings)
 
         # 7. Validate prompts exist for each test_subject (local evals only)
         if eval_config.test_subject_type == "local":

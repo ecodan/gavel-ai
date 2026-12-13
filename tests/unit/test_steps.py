@@ -31,6 +31,16 @@ def _create_mock_data_source(return_value):
     return mock_ds
 
 
+# A complete _models entry: variants are resolved to a ModelDefinition at validation time.
+VALID_MODEL: dict = {
+    "model_provider": "openai",
+    "model_family": "gpt",
+    "model_version": "gpt-4",
+    "model_parameters": {},
+    "provider_auth": {},
+}
+
+
 class TestValidatorStep:
     """Tests for ValidatorStep."""
 
@@ -56,7 +66,7 @@ class TestValidatorStep:
         mock_eval_config.gates = None
 
         mock_agents_config = {
-            "_models": {"test_model": {"model_version": "gpt-4"}},
+            "_models": {"test_model": VALID_MODEL},
         }
         mock_scenarios = [MagicMock()]
 
@@ -152,7 +162,7 @@ class TestValidatorStep:
         mock_eval_config.gates = None
 
         mock_agents_config = {
-            "_models": {"test_model": {"model_version": "gpt-4"}},
+            "_models": {"test_model": VALID_MODEL},
         }
 
         mock_eval_context = MagicMock()
