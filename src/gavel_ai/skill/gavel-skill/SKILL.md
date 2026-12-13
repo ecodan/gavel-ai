@@ -133,9 +133,8 @@ Walk the user through these fields:
   "system_id": "my-scorer",
   "protocol": "script",
   "config": {
-    "command": ["python", "run_scorer.py"],
-    "args": [],
-    "working_dir": "./scripts",
+    "command": ["python", "/abs/path/to/run_scorer.py"],
+    "env": { "ENGINE": "v2" },
     "timeout": 30
   },
   "abort_on_exec_failure": true,
@@ -146,7 +145,10 @@ Walk the user through these fields:
 Questions to ask:
 1. "What command launches the script?" → `config.command` (must be an argument list, not a
    shell string — e.g. `["python", "run_scorer.py"]`, not `"python run_scorer.py"`)
-2. "Is there a specific working directory or timeout?" → `config.working_dir`, `config.timeout`
+2. "Does the script need environment variables or a time limit?" → `config.env` (string
+   values, merged over the parent environment), `config.timeout` (seconds; default
+   `async.task_timeout_seconds`). The script always runs in a per-request temp directory,
+   so use absolute paths in `command`; there is no `args` or `working_dir` key.
 3. Same abort-flag questions as HTTP above.
 
 Also explain what will happen physically at run time (so the user isn't surprised by log
@@ -312,11 +314,21 @@ Read `references/config-schema.md` for the full schema. Walk the user through:
    }
    ```
 
-2. **Wire variants in eval_config.json**: Set `variants` to the model keys you
-   want to test side-by-side:
+2. **Wire variants in eval_config.json**: Set `variants` to the arms you want to
+   test side-by-side. A string is a `_models` key or an agent key; an inline object
+   derives an arm from a base with `set` overrides (model, `model_parameters.<name>`,
+   `prompt` version), so you don't hand-write one agent per combination:
    ```json
-   { "variants": ["claude-haiku"] }
+   { "variants": [
+       "claude-haiku",
+       {"id": "haiku-hot", "model": "claude-haiku", "set": {"model_parameters.temperature": 0.9}},
+       {"id": "haiku-v2", "model": "claude-haiku", "set": {"prompt": "assistant:v2"}}
+   ] }
    ```
+   For external subjects, variants are labels (`["baseline"]`) and need no
+   `agents.json` entry; inline external variants override `config.<key>` (e.g.
+   `{"id": "fast", "set": {"config.env.ENGINE": "fast"}}`). See
+   `references/config-schema.md` → `variants[]` for every allowed path.
 
 3. **Set the prompt** (`test_subjects[].prompt_name`): Must match a `.toml`
    file in `config/prompts/`. Prompt files use `{{var}}` syntax for scenario
@@ -401,7 +413,9 @@ Trace failures to:
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `ConfigError: variant not found` | `variants` key in `eval_config.json` doesn't match `_models` key in `agents.json` | Align the names exactly |
+| `variants[i] "id": not found in _models or agents` | A local string variant matches neither a `_models` key nor an agent key | Align the name exactly, or use an inline variant with `model`/`agent` |
+| `variants[i] "id": set "<path>": ...` | An inline override names an unsupported path, a wrong-transport key or a bad value | Read the message's suggestion; allowed paths are in `references/config-schema.md` → `variants[]` |
+| `variants[i] ... resolve to the same configuration` | Two variants (one inline) run identically | Remove one or fix the `set` typo |
 | `ConfigError: prompt file not found` | `prompt_name` points to a `.toml` that doesn't exist | Check `config/prompts/` |
 | `ConfigError: placeholder not found` | `{{var}}` in prompt has no matching scenario field | Add the field to scenarios or fix the prompt |
 | `ConfigError: expected_output not resolvable` | GEval judge has no `expected_behavior` and no `field_mapping.expected_output` | Add `expected_behavior` to scenarios or configure `field_mapping` |
