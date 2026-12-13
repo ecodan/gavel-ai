@@ -8,5 +8,24 @@
       "created_at": "2026-12-13T22:42:30.603921+00:00"
     }
   },
-  "branches": {}
+  "branches": {
+    "feat/variant-resolver": {
+      "intent": "P1: VariantSpec model, core/variants.py resolver with closed per-variant views and path validation, validator integration, id-based variant readers, .config/variants.json snapshot in config_hash, string-variant regression test",
+      "modules": [
+        "src/gavel_ai/models/config.py",
+        "src/gavel_ai/core/contexts.py",
+        "src/gavel_ai/core/variants.py",
+        "src/gavel_ai/reporters/report_input.py",
+        "src/gavel_ai/core/compare.py",
+        "src/gavel_ai/core/run_stats.py",
+        "src/gavel_ai/core/steps/report_runner.py",
+        "src/gavel_ai/cli/commands/oneshot.py",
+        "src/gavel_ai/core/steps/validator.py"
+      ],
+      "owner": "unknown",
+      "created_at": "2026-12-13T22:43:01.899600+00:00",
+      "worktree_path": "/Users/dan/dev/code/projects/python/gavel-ai-feat-variant-resolver",
+      "initiative": "variant-overrides"
+    }
+  }
 }
