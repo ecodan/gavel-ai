@@ -1167,6 +1167,7 @@ version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "deepeval" },
+    { name = "httpx" },
     { name = "jinja2" },
     { name = "jsonlines" },
     { name = "jsonschema" },
@@ -1207,6 +1208,7 @@ dev = [
 requires-dist = [
     { name = "black", marker = "extra == 'dev'", specifier = ">=23.0" },
     { name = "deepeval", specifier = ">=0.21.0" },
+    { name = "httpx", specifier = ">=0.27" },
     { name = "jinja2", specifier = ">=3.0.0" },
     { name = "jsonlines", specifier = ">=4.0.0" },
     { name = "jsonschema", specifier = ">=4.0" },
