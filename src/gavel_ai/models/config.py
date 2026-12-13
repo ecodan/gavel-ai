@@ -1,8 +1,9 @@
 """Pydantic models for configuration schemas."""
 
-from typing import Any, Dict, List, Literal, Optional
+import re
+from typing import Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from gavel_ai.log_config import create_logger
 
@@ -282,6 +283,43 @@ class TestSubject(BaseModel):
         return self
 
 
+INLINE_VARIANT_ID_PATTERN: "re.Pattern[str]" = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
+
+
+class VariantSpec(BaseModel):
+    """An inline variant: an id, an optional base (``agent`` or ``model``) and overrides.
+
+    ``set`` maps dotted paths of the per-variant view to values; what a path may name is
+    checked by ``core/variants.py::resolve_variants`` (which also reports ``agent`` +
+    ``model`` together and duplicate ids, with the variant's index). The field is called
+    ``overrides`` in Python because ``set`` would shadow the builtin; it is read and
+    written as ``set``.
+    """
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, serialize_by_alias=True)
+
+    id: str = Field(..., description="Variant id (record variant_id)")
+    agent: Optional[str] = Field(None, description="Base agent key in agents.json (local only)")
+    model: Optional[str] = Field(None, description="Base _models key (local only)")
+    overrides: Dict[str, Any] = Field(
+        default_factory=dict, alias="set", description="Dotted path -> value overrides"
+    )
+
+    @field_validator("id")
+    @classmethod
+    def validate_id(cls, value: str) -> str:
+        """Inline ids are non-empty and use a conservative charset (string variants do not)."""
+        if not INLINE_VARIANT_ID_PATTERN.match(value):
+            raise ValueError(
+                f"variant id {value!r} must start with a letter or digit and contain only "
+                "letters, digits, '.', '_', ':' or '-'"
+            )
+        return value
+
+
+VariantEntry = Union[str, VariantSpec]
+
+
 class GEvalConfig(BaseModel):
     """Custom GEval judge configuration."""
 
@@ -442,7 +480,9 @@ class EvalConfig(BaseModel):
     description: Optional[str] = Field(None, description="Evaluation description")
     test_subject_type: str = Field(..., description="Test subject type (local or external)")
     test_subjects: List[TestSubject] = Field(..., description="Test subjects")
-    variants: List[str] = Field(..., description="Variants to test")
+    variants: List[Union[str, VariantSpec]] = Field(
+        ..., description="Variants to test: _models/agent keys or inline variant objects"
+    )
     scenarios: ScenariosConfig = Field(..., description="Scenarios configuration")
     execution: Optional[ExecutionConfig] = Field(None, description="Execution configuration")
     async_config: Optional[AsyncConfig] = Field(
@@ -491,6 +531,10 @@ class EvalConfig(BaseModel):
                 "Add 'conversational' section with turn_generator configuration"
             )
         return self
+
+    def variant_ids(self) -> List[str]:
+        """Variant ids in config order: the string itself, or an inline variant's ``id``."""
+        return [entry if isinstance(entry, str) else entry.id for entry in self.variants]
 
 
 def get_trials(eval_config: "EvalConfig") -> int:
