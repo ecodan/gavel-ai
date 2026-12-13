@@ -113,13 +113,33 @@ library
 - Full: `uv run pytest`
 
 #### Acceptance Criteria
-- [ ] The P1 string-variant regression test passes unchanged
-- [ ] A local run with variants overriding model, temperature and prompt version produces records whose `variant_id`, `model_version` and rendered prompt match each variant (`ProviderFactory` patched to capture model settings and prompts)
-- [ ] An external script run with two variants differing in `config.env.ENGINE` shows each subprocess received its own value (fixture script echoes env)
-- [ ] An external http run with two variants differing in `config.endpoint` sends each request to its variant's endpoint (`httpx.MockTransport`)
-- [ ] An external eval with label variants and no `_models` runs, with `model_version: null`
-- [ ] `config.timeout` on a script subject terminates a slow fixture script at that timeout
-- [ ] The conversational step rejects inline variants with the specified error
+- [x] The P1 string-variant regression test passes unchanged
+- [x] A local run with variants overriding model, temperature and prompt version produces records whose `variant_id`, `model_version` and rendered prompt match each variant (`ProviderFactory` patched to capture model settings and prompts)
+- [x] An external script run with two variants differing in `config.env.ENGINE` shows each subprocess received its own value (fixture script echoes env)
+- [x] An external http run with two variants differing in `config.endpoint` sends each request to its variant's endpoint (`httpx.MockTransport`)
+- [x] An external eval with label variants and no `_models` runs, with `model_version: null`
+- [x] `config.timeout` on a script subject terminates a slow fixture script at that timeout
+- [x] The conversational step rejects inline variants with the specified error
+
+#### As built (P2)
+- Tests: `tests/integration/test_variant_overrides_execution.py` (one test per criterion
+  above, plus "every prompt ref validated before any call"), `tests/fixtures/scripts/env_echo.py`,
+  builder tests in `tests/unit/core/steps/test_scenario_processor.py`, env/timeout tests in
+  `tests/unit/processors/test_script_processor.py`, parameter-type and label tests in
+  `tests/unit/test_variants.py`.
+- `core/variants.py` (P1 module, authorized extension): `model_parameters` override values are
+  type-checked; an inline `prompt` override sets the record label to the override value.
+- `context.model_variant` joins `eval_config.variant_ids()`; the mock-based helper in
+  `tests/unit/test_steps.py` now builds a real `EvalConfig`. The variants-union mypy errors are
+  gone. mypy for the whole package: 370 at the merge base as measured in the P2 worktree
+  (the P1 handoff quoted 366) → 324; no file got worse (`scenario_processor.py` 53 → 10).
+- Task 16: no existing test asserted the removed external-variant model requirement; none
+  changed for it. Test changes outside new tests: the `test_steps.py` helper and one P1 label
+  assertion (`"assistant"` → `"assistant:v2"`, the label decision).
+- For P3 (release notes / docs): external `model_version` is `null`; base script
+  `config.env`/`config.timeout` now take effect, and a non-string `env` value or a
+  non-positive `timeout` now fails the run; inline `prompt` overrides label records with the
+  prompt ref; `model_parameters` override types are validated.
 
 #### Implementation Steps
 1. Extract the external input builders into functions of a resolved config.

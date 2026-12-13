@@ -266,13 +266,103 @@ class TestInlineLocal:
         assert resolved.model_key == "gpt"
         assert resolved.model_version == "gpt-1"
         assert resolved.model_def.model_parameters == {"temperature": 0.7}
-        assert resolved.label == "assistant"
+        # An inline prompt override labels records with the prompt it runs, as configured.
+        assert resolved.label == "assistant:v2"
 
     def test_model_override_keeps_agent_parameters(self) -> None:
         config = local_config([{"id": "x", "agent": "claude-standard", "set": {"model": "gpt"}}])
         (resolved,) = resolve_variants(config, AGENTS, prompt_exists)
         assert isinstance(resolved, LocalVariant)
         assert resolved.model_def.model_parameters == {"temperature": 0.5, "seed": 3}
+
+    def test_prompt_override_label_wins_over_agent_prompt(self) -> None:
+        config = local_config(
+            [{"id": "x", "agent": "claude-standard", "set": {"prompt": "other"}}]
+        )
+        (resolved,) = resolve_variants(config, AGENTS, prompt_exists)
+        assert isinstance(resolved, LocalVariant)
+        assert resolved.label == "other"
+        assert resolved.prompt_ref == "other:latest"
+
+    def test_labels_without_prompt_override_are_unchanged(self) -> None:
+        config = local_config(
+            [
+                "claude",
+                "claude-standard",
+                {"id": "hot", "model": "claude", "set": {"model_parameters.temperature": 1.0}},
+            ]
+        )
+        labels: List[str] = [
+            v.label for v in resolve_variants(config, AGENTS, prompt_exists)
+        ]
+        assert labels == ["assistant", "assistant:v1", "assistant"]
+
+    @pytest.mark.parametrize(
+        "name, value",
+        [
+            ("temperature", 0),
+            ("temperature", 1.5),
+            ("top_p", 0.9),
+            ("presence_penalty", -0.5),
+            ("frequency_penalty", 1),
+            ("max_tokens", 256),
+            ("seed", 0),
+            ("timeout", 2.5),
+            ("stop_sequences", ["END", "STOP"]),
+            ("stop_sequences", []),
+        ],
+    )
+    def test_model_parameter_values_accepted(self, name: str, value: Any) -> None:
+        config = local_config(
+            [{"id": "x", "model": "claude", "set": {f"model_parameters.{name}": value}}]
+        )
+        (resolved,) = resolve_variants(config, AGENTS, prompt_exists)
+        assert isinstance(resolved, LocalVariant)
+        assert resolved.model_def.model_parameters[name] == value
+
+    @pytest.mark.parametrize(
+        "name, value, message",
+        [
+            ("temperature", "hot", "temperature must be a number"),
+            ("temperature", True, "temperature must be a number"),
+            ("top_p", None, "top_p must be a number"),
+            ("presence_penalty", "0.1", "presence_penalty must be a number"),
+            ("frequency_penalty", [1], "frequency_penalty must be a number"),
+            ("max_tokens", 1.5, "max_tokens must be an integer"),
+            ("max_tokens", "100", "max_tokens must be an integer"),
+            ("seed", False, "seed must be an integer"),
+            ("timeout", 0, "timeout must be a positive number of seconds"),
+            ("timeout", -3, "timeout must be a positive number of seconds"),
+            ("timeout", "30", "timeout must be a positive number of seconds"),
+            ("stop_sequences", "END", "stop_sequences must be a list of strings"),
+            ("stop_sequences", ["END", 3], "stop_sequences must be a list of strings"),
+        ],
+    )
+    def test_model_parameter_value_rejections(self, name: str, value: Any, message: str) -> None:
+        config = local_config(
+            [{"id": "x", "model": "claude", "set": {f"model_parameters.{name}": value}}]
+        )
+        assert problems_of(config) == [
+            f'variants[0] "x": set "model_parameters.{name}": {message}'
+        ]
+
+    def test_model_parameter_problems_are_all_reported(self) -> None:
+        config = local_config(
+            [
+                {
+                    "id": "x",
+                    "model": "claude",
+                    "set": {
+                        "model_parameters.temperature": "hot",
+                        "model_parameters.max_tokens": "many",
+                    },
+                }
+            ]
+        )
+        assert problems_of(config) == [
+            'variants[0] "x": set "model_parameters.temperature": temperature must be a number',
+            'variants[0] "x": set "model_parameters.max_tokens": max_tokens must be an integer',
+        ]
 
     def test_prompt_name_without_version_means_latest(self) -> None:
         config = local_config([{"id": "o", "model": "claude", "set": {"prompt": "other"}}])

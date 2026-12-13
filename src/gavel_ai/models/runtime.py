@@ -93,6 +93,10 @@ class ScriptSystemInput(Input):
     request_payload: Dict[str, Any] = Field(..., description="Fully-specified request document content")
     request_filename: str = Field("request.json", description="Request document filename within the temp dir")
     response_filename: str = Field("response.json", description="Response document filename within the temp dir")
+    env: Dict[str, str] = Field(
+        default_factory=dict,
+        description="Environment variables merged over the parent environment for the subprocess",
+    )
 
     @field_validator("command", mode="before")
     @classmethod
@@ -254,7 +258,7 @@ class ProcessorConfig(BaseModel):
 
     processor_type: str
     parallelism: int = 1
-    timeout_seconds: int = 30
+    timeout_seconds: Union[int, float] = 30  # float only from a script subject's config.timeout
     error_handling: str = "fail_fast"  # Options: fail_fast, continue_on_error, retry
 
 

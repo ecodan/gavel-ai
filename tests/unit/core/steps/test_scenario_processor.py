@@ -8,13 +8,25 @@ Tests:
 """
 
 import logging
+from typing import Any, Dict, List
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from gavel_ai.core.exceptions import ConfigError, ProcessorError
-from gavel_ai.core.steps.scenario_processor import ScenarioProcessorStep
-from gavel_ai.models.runtime import PromptInput
+from gavel_ai.core.steps.scenario_processor import (
+    ScenarioProcessorStep,
+    build_http_inputs,
+    build_script_inputs,
+    script_timeout,
+)
+from gavel_ai.models.runtime import (
+    Input,
+    PromptInput,
+    RemoteSystemInput,
+    Scenario,
+    ScriptSystemInput,
+)
 
 
 @pytest.fixture
@@ -183,3 +195,97 @@ class TestScenarioProcessorStepIntegration:
         assert "https://api.example.com/analyze" in result
         assert "POST" in result
         assert '{"text": "sample"}' in result
+
+
+# --------------------------------------------------------------------------- input builders
+
+SCENARIOS: List[Scenario] = [
+    Scenario(id="s1", input={"text": "alpha"}, metadata={"lang": "en"}),
+    Scenario(id="s2", input="plain beta"),
+]
+
+
+@pytest.mark.unit
+class TestBuildHttpInputs:
+    def test_one_input_per_scenario_with_variant_config(self) -> None:
+        config: Dict[str, Any] = {
+            "endpoint": "http://sut.local/v2",
+            "headers": {"X-Team": "evals"},
+            "auth": {"bearer_token": "{{TOKEN}}"},
+        }
+        inputs: List[Input] = build_http_inputs(config, SCENARIOS)
+
+        assert [i.id for i in inputs] == ["s1", "s2"]
+        first: Input = inputs[0]
+        assert isinstance(first, RemoteSystemInput)
+        assert first.endpoint == "http://sut.local/v2"
+        assert first.method == "POST"
+        assert first.headers == {"X-Team": "evals"}
+        assert first.auth == {"bearer_token": "{{TOKEN}}"}
+        assert first.body == {
+            "scenario_id": "s1",
+            "scenario_input": {"text": "alpha"},
+            "rendered_prompt": str({"text": "alpha"}),
+            "custom_config": config,
+            "metadata": {"lang": "en"},
+        }
+        assert "metadata" not in (inputs[1].body or {})
+
+    def test_missing_endpoint_keeps_message(self) -> None:
+        with pytest.raises(ConfigError) as info:
+            build_http_inputs({"method": "POST"}, SCENARIOS)
+        assert str(info.value) == (
+            "TestSubject.config.endpoint is required for protocol='http' - "
+            "Add endpoint to test_subjects[0].config in eval_config.json"
+        )
+
+
+@pytest.mark.unit
+class TestBuildScriptInputs:
+    def test_one_input_per_scenario_with_env_and_filenames(self) -> None:
+        config: Dict[str, Any] = {
+            "command": ["python", "sut.py", 3],
+            "env": {"ENGINE": "whisper"},
+            "response_filename": "out.json",
+        }
+        inputs: List[Input] = build_script_inputs(config, SCENARIOS)
+
+        first: Input = inputs[0]
+        assert isinstance(first, ScriptSystemInput)
+        assert first.command == ["python", "sut.py", "3"]
+        assert first.env == {"ENGINE": "whisper"}
+        assert first.request_filename == "request.json"
+        assert first.response_filename == "out.json"
+        assert first.request_payload["custom_config"] == config
+        assert first.request_payload["metadata"] == {"lang": "en"}
+
+    def test_env_defaults_to_empty(self) -> None:
+        (first, _) = build_script_inputs({"command": ["python", "sut.py"]}, SCENARIOS)
+        assert isinstance(first, ScriptSystemInput)
+        assert first.env == {}
+
+    @pytest.mark.parametrize("command", [None, [], "python sut.py"])
+    def test_bad_command_keeps_message(self, command: Any) -> None:
+        with pytest.raises(ConfigError) as info:
+            build_script_inputs({"command": command}, SCENARIOS)
+        assert str(info.value) == (
+            "TestSubject.config.command is required and must be a list for protocol='script' - "
+            "Add command to test_subjects[0].config in eval_config.json"
+        )
+
+    @pytest.mark.parametrize("env", [{"N": 1}, ["ENGINE=x"], "ENGINE=x"])
+    def test_non_string_env_is_rejected(self, env: Any) -> None:
+        with pytest.raises(ConfigError, match="config.env must map names to string values"):
+            build_script_inputs({"command": ["python"], "env": env}, SCENARIOS)
+
+
+@pytest.mark.unit
+class TestScriptTimeout:
+    @pytest.mark.parametrize("config, expected", [({}, 300), ({"timeout": 5}, 5), ({"timeout": 0.5}, 0.5)])
+    def test_config_timeout_or_default(self, config: Dict[str, Any], expected: float) -> None:
+        assert script_timeout(config, 300) == expected
+
+    @pytest.mark.parametrize("timeout", [0, -1, "30", True])
+    def test_invalid_timeout_is_rejected(self, timeout: Any) -> None:
+        with pytest.raises(ConfigError, match="config.timeout must be a positive number"):
+            script_timeout({"timeout": timeout}, 300)

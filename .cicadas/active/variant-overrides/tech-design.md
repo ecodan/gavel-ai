@@ -224,6 +224,12 @@ because `IterationEvalContext.get_prompt` substitutes the iteration's prompt for
 **Rationale:** Gives prompt-version comparison without changing what an agent's `prompt`
 field means (brief open question).
 
+**As built (P2):** `ScenarioProcessorStep` renders (and placeholder-validates) every
+distinct ref before any variant runs, so a bad template on any variant fails the step before
+the first model call. Record label: an inline `prompt` override sets the variant's record
+`test_subject` to the override value as configured (`"assistant:v2"`, like an agent's `prompt`
+field); string variants and inline variants without a `prompt` override keep today's label.
+
 **Affects:** `scenario_processor.py`, `core/variants.py`, `validator.py`.
 
 ---
@@ -241,6 +247,17 @@ corrected.
 **Rationale:** Per-variant inputs are what make external variants vary. For string variants the
 resolved config is the base config, so payloads are byte-identical to today's (asserted by
 test). `env` is the natural way to switch engines in one script without code changes.
+
+**As built (P2):** the builders are module functions in `scenario_processor.py`:
+`build_http_inputs(config, scenarios)`, `build_script_inputs(config, scenarios)` (existing
+`ConfigError` texts kept) and `script_timeout(config, default)`. Because base configs are
+now honoured too, a script `config.env` that is not a map of strings, or a `config.timeout`
+that is not a positive number, fails the step with a `ConfigError` naming the key (the
+resolver checks these values only on overridden keys). `_run_subprocess` passes
+`env={**os.environ, **env}` only when `env` is non-empty; otherwise `env=None` (inherit, as
+before). `ProcessorConfig.timeout_seconds` is `Union[int, float]` so a fractional
+`config.timeout` is kept (int values, and their messages, are unchanged). The per-variant
+INFO line (`describe_variant`) goes to the step logger and the run log.
 
 **Affects:** `scenario_processor.py`, `models/runtime.py`, `processors/script_processor.py`.
 
@@ -310,7 +327,8 @@ class LocalVariant:                      # core/variants.py
     model_def: ModelDefinition
     model_version: Optional[str]
     prompt_ref: str                      # "name:version" or "name:latest"
-    label: str                           # record test_subject, as today
+    label: str                           # record test_subject, as today; an inline `prompt`
+                                         # override labels with that value (P2)
     source: VariantEntry
     base_agent: Optional[str] = None     # agent whose model_parameters were merged
 
@@ -354,6 +372,7 @@ In `variants.json`, a string variant has `kind: "string"`, `set: {}` and `base`
 |-------|--------|-------------------|
 | `EvalConfig.variants` | `List[str]` → `List[Union[str, VariantSpec]]`; add `variant_ids()` | No: strings still validate |
 | `ScriptSystemInput` | Add `env: Dict[str, str] = {}` | No |
+| `ProcessorConfig.timeout_seconds` | `int` → `Union[int, float]` (fractional script `config.timeout`) | No |
 | `manifest.json` | `config_hash` also covers `.config/variants.json` | No: new runs only; old hashes unchanged because old runs have no file |
 | `OutputRecord.model_version` | `None` for external records | No; documented |
 
@@ -398,7 +417,15 @@ variants[1] "claude-hot": "agent" and "model" are mutually exclusive
 variants[2] "sut-v2": "agent"/"model" are not allowed for external subjects
 variants[1] "v2": set "prompt": prompt "assistant:v9" not found
 variants[1] "v2": set "prompt" is not supported in autotune evals (autotune sets the prompt each iteration)
+variants[1] "x": set "model_parameters.temperature": temperature must be a number
 ```
+
+`model_parameters` override values are type-checked (P2): `temperature`, `top_p`,
+`presence_penalty`, `frequency_penalty` numbers; `max_tokens`, `seed` integers; `timeout` a
+positive number; `stop_sequences` a list of strings (booleans are not numbers).
+
+The conversational step (not the validator) rejects inline variants, naming each:
+`variants[1] "hot": inline variants are not supported in conversational evals - Use _models or agent keys as variants`.
 
 All problems are reported together, in variant order.
 

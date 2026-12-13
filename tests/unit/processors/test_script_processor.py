@@ -14,10 +14,12 @@ Tests:
 
 import asyncio
 import json
+import os
 import sys
 import tempfile
+import time
 from pathlib import Path
-from typing import Any, List
+from typing import Any, Dict, List
 
 import pytest
 
@@ -333,3 +335,88 @@ class TestScriptProcessorResultOutput:
 
         assert json.loads(result.output) == {"label": "cat", "confidence": 0.9}
         assert "result_fields" not in result.metadata
+
+
+def _env_input(env: Dict[str, str]) -> ScriptSystemInput:
+    return ScriptSystemInput(
+        id="env-s1",
+        command=_fixture_cmd("env_echo.py"),
+        request_payload={"scenario_id": "env-s1", "input": "hello"},
+        env=env,
+    )
+
+
+@pytest.mark.unit
+class TestScriptProcessorEnv:
+    """``ScriptSystemInput.env`` is merged over a copy of the parent environment."""
+
+    @pytest.mark.asyncio
+    async def test_env_reaches_the_subprocess(self) -> None:
+        result: ProcessorResult = await ScriptInputProcessor(_make_config()).process(
+            [_env_input({"ENGINE": "whisper"})]
+        )
+
+        assert result.error is None, result.error
+        assert result.output == "whisper"
+
+    @pytest.mark.asyncio
+    async def test_env_is_merged_over_parent_environment(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("GAVEL_PARENT_ONLY", "kept")
+        monkeypatch.setenv("ENGINE", "parent-engine")
+        monkeypatch.setenv("GAVEL_ECHO_VARS", "ENGINE,GAVEL_PARENT_ONLY")
+
+        result: ProcessorResult = await ScriptInputProcessor(_make_config()).process(
+            [_env_input({"ENGINE": "parakeet"})]
+        )
+
+        assert result.error is None, result.error
+        # The input's value wins; parent-only variables are still inherited.
+        assert result.metadata["result_fields"]["env"] == {
+            "ENGINE": "parakeet",
+            "GAVEL_PARENT_ONLY": "kept",
+        }
+        # The parent environment itself is never modified.
+        assert os.environ["ENGINE"] == "parent-engine"
+
+    @pytest.mark.asyncio
+    async def test_empty_env_inherits_parent_environment(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENGINE", "from-parent")
+
+        result: ProcessorResult = await ScriptInputProcessor(_make_config()).process(
+            [_env_input({})]
+        )
+
+        assert result.output == "from-parent"
+
+    @pytest.mark.asyncio
+    async def test_env_does_not_leak_between_inputs(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("ENGINE", raising=False)
+        processor: ScriptInputProcessor = ScriptInputProcessor(_make_config())
+
+        first: ProcessorResult = await processor.process([_env_input({"ENGINE": "a"})])
+        second: ProcessorResult = await processor.process([_env_input({})])
+
+        assert first.output == "a"
+        assert second.output == "<unset>"
+        assert "ENGINE" not in os.environ
+
+
+@pytest.mark.unit
+class TestScriptProcessorFractionalTimeout:
+    @pytest.mark.asyncio
+    async def test_float_timeout_terminates_the_script(self) -> None:
+        processor: ScriptInputProcessor = ScriptInputProcessor(
+            ProcessorConfig(processor_type="external_script", timeout_seconds=0.5),
+            abort_on_exec_failure=False,
+        )
+        start: float = time.monotonic()
+
+        result: ProcessorResult = await processor.process([_make_input(_fixture_cmd("timeout.py"))])
+
+        assert time.monotonic() - start < 10
+        assert result.metadata.get("external_outcome") == ExternalOutcome.PROCESS_FAILURE.value
+        assert result.metadata.get("stderr") == "Process timed out after 0.5s"

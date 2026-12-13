@@ -17,7 +17,7 @@ import os
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from gavel_ai.core.exceptions import ProcessorError
 from gavel_ai.core.issue_classifier import (
@@ -95,7 +95,8 @@ class ScriptInputProcessor(InputProcessor):
         self,
         command: List[str],
         tmpdir: str,
-        timeout: int,
+        timeout: Union[int, float],
+        env: Optional[Dict[str, str]] = None,
     ) -> Tuple[int, str, str]:
         """Launch the script, await completion within timeout, and capture output.
 
@@ -103,6 +104,9 @@ class ScriptInputProcessor(InputProcessor):
             command: Argument-list command (no shell interpolation).
             tmpdir: Working directory for the subprocess.
             timeout: Seconds to allow before SIGTERM→SIGKILL.
+            env: Variables merged over a copy of the parent environment for this
+                subprocess only (``os.environ`` itself is never modified). Empty or
+                ``None`` inherits the parent environment unchanged.
 
         Returns:
             Tuple of (returncode, stdout_text, stderr_text).
@@ -110,10 +114,12 @@ class ScriptInputProcessor(InputProcessor):
         Raises:
             ProcessorError: If the subprocess could not be launched.
         """
+        child_env: Optional[Dict[str, str]] = {**os.environ, **env} if env else None
         try:
             proc = await asyncio.create_subprocess_exec(
                 *command,
                 cwd=tmpdir,
+                env=child_env,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
@@ -235,6 +241,7 @@ class ScriptInputProcessor(InputProcessor):
                     input_item.command,
                     tmpdir,
                     self.config.timeout_seconds,
+                    env=input_item.env,
                 )
 
                 duration_ms = int((time.time() - start_time) * 1000)

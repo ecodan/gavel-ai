@@ -15,15 +15,20 @@ Phase 2: Template rendering added to fix prompt loading bug.
 import logging
 import re
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set, Union, cast
 
 from gavel_ai.core.contexts import RunContext
 from gavel_ai.core.exceptions import ConfigError, ProcessorError, RunPolicyError
 from gavel_ai.core.executor import Executor
 from gavel_ai.core.issue_classifier import classify_message
 from gavel_ai.core.steps.base import Step, StepPhase
-from gavel_ai.models.agents import ModelDefinition
-from gavel_ai.models.config import AsyncConfig, ErrorPolicy, get_trials
+from gavel_ai.core.variants import (
+    LocalVariant,
+    ResolvedVariant,
+    describe_variant,
+    resolve_variants,
+)
+from gavel_ai.models.config import AsyncConfig, ErrorPolicy, EvalConfig, TestSubject, get_trials
 from gavel_ai.models.runtime import (
     Input,
     OutputRecord,
@@ -38,6 +43,117 @@ from gavel_ai.processors.external_http_processor import ExternalHttpProcessor
 from gavel_ai.processors.prompt_processor import PromptInputProcessor
 from gavel_ai.processors.script_processor import ScriptInputProcessor
 
+
+def build_http_inputs(config: Dict[str, Any], scenarios: List[Any]) -> List[Input]:
+    """One ``RemoteSystemInput`` per scenario from a resolved http subject config.
+
+    ``custom_config`` in each body is ``config`` itself: the variant's resolved config,
+    which for a string variant is the base ``test_subjects[0].config``.
+
+    Raises:
+        ConfigError: If ``config.endpoint`` is missing.
+    """
+    endpoint: Any = config.get("endpoint")
+    if not endpoint:
+        raise ConfigError(
+            "TestSubject.config.endpoint is required for protocol='http' - "
+            "Add endpoint to test_subjects[0].config in eval_config.json"
+        )
+    method: str = str(config.get("method", "POST"))
+    base_headers: Dict[str, str] = dict(config.get("headers") or {})
+    auth: Any = config.get("auth")
+    inputs: List[Input] = []
+    for scenario in scenarios:
+        # Body must satisfy ExternalTaskRequest (scaffolds validate against it):
+        # scenario_input and rendered_prompt are required fields.
+        body: Dict[str, Any] = {
+            "scenario_id": scenario.id,
+            "scenario_input": scenario.input,
+            "rendered_prompt": str(scenario.input),
+            "custom_config": config,
+        }
+        if scenario.metadata:
+            body["metadata"] = scenario.metadata
+        inputs.append(
+            RemoteSystemInput(
+                id=scenario.id,
+                endpoint=endpoint,
+                method=method,
+                headers=base_headers,
+                body=body,
+                auth=auth,
+            )
+        )
+    return inputs
+
+
+def build_script_inputs(config: Dict[str, Any], scenarios: List[Any]) -> List[Input]:
+    """One ``ScriptSystemInput`` per scenario from a resolved script subject config.
+
+    ``config.env`` (names to string values) is merged over the parent environment by the
+    script processor; ``custom_config`` in each payload is ``config`` itself.
+
+    Raises:
+        ConfigError: If ``config.command`` is not a non-empty list, or ``config.env`` is
+            not a map of names to string values.
+    """
+    command: Any = config.get("command")
+    if not command or not isinstance(command, list):
+        raise ConfigError(
+            "TestSubject.config.command is required and must be a list for protocol='script' - "
+            "Add command to test_subjects[0].config in eval_config.json"
+        )
+    env: Any = config.get("env") or {}
+    if not isinstance(env, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in env.items()
+    ):
+        raise ConfigError(
+            "TestSubject.config.env must map names to string values for protocol='script' - "
+            "Quote every value in test_subjects[0].config.env in eval_config.json"
+        )
+    request_filename: str = str(config.get("request_filename", "request.json"))
+    response_filename: str = str(config.get("response_filename", "response.json"))
+    inputs: List[Input] = []
+    for scenario in scenarios:
+        # request_payload must satisfy ExternalTaskRequest (scaffolds validate
+        # against it): scenario_input and rendered_prompt are required fields.
+        request_payload: Dict[str, Any] = {
+            "scenario_id": scenario.id,
+            "scenario_input": scenario.input,
+            "rendered_prompt": str(scenario.input),
+            "custom_config": config,
+        }
+        if scenario.metadata:
+            request_payload["metadata"] = scenario.metadata
+        inputs.append(
+            ScriptSystemInput(
+                id=scenario.id,
+                command=[str(c) for c in command],
+                working_dir=None,
+                request_payload=request_payload,
+                request_filename=request_filename,
+                response_filename=response_filename,
+                env=dict(env),
+            )
+        )
+    return inputs
+
+
+def script_timeout(config: Dict[str, Any], default: Union[int, float]) -> Union[int, float]:
+    """Seconds a script subprocess may run: ``config.timeout`` when set, else ``default``.
+
+    Raises:
+        ConfigError: If ``config.timeout`` is set but is not a positive number.
+    """
+    timeout: Any = config.get("timeout")
+    if timeout is None:
+        return default
+    if isinstance(timeout, (int, float)) and not isinstance(timeout, bool) and timeout > 0:
+        return timeout
+    raise ConfigError(
+        "TestSubject.config.timeout must be a positive number of seconds for "
+        "protocol='script' - Fix test_subjects[0].config.timeout in eval_config.json"
+    )
 
 
 def _stamp_variant(inputs: List[Input], variant_id: str) -> List[Input]:
@@ -60,6 +176,7 @@ def _stamp_variant(inputs: List[Input], variant_id: str) -> List[Input]:
         else:
             stamped.append(item)
     return stamped
+
 
 def _make_output_record(
     proc_result: ProcessorResult,
@@ -167,7 +284,7 @@ class ScenarioProcessorStep(Step):
         Raises:
             ProcessorError: If a placeholder key is missing from variables
         """
-        def _replace(m: re.Match) -> str:  # type: ignore[type-arg]
+        def _replace(m: "re.Match[str]") -> str:
             key = m.group(1)
             if key not in variables:
                 raise ProcessorError(
@@ -178,63 +295,34 @@ class ScenarioProcessorStep(Step):
 
         return re.sub(r"\{\{([a-zA-Z_][a-zA-Z0-9_]*)\}\}", _replace, template_text)
 
-    async def execute(self, context: RunContext) -> None:
-        """
-        Execute scenarios through processor for all variants.
+    def _render_prompt_inputs(
+        self, context: RunContext, prompt_ref: str, scenarios: List[Any]
+    ) -> List[Input]:
+        """Load ``prompt_ref``, validate its placeholders and render one PromptInput per scenario."""
+        self.logger.info(f"Loading prompt template: {prompt_ref}")
+        try:
+            template_text: str = context.eval_context.get_prompt(prompt_ref)
+        except Exception as e:
+            raise ConfigError(
+                f"Failed to load prompt template '{prompt_ref}': {str(e)}. "
+                f"Ensure the template exists in config/prompts/"
+            ) from e
 
-        Args:
-            context: RunContext for reading configs and writing results
+        self._validate_prompt_placeholders(template_text, scenarios, prompt_ref)
 
-        Raises:
-            ConfigError: If processor configuration fails
-        """
-        eval_config = context.eval_context.eval_config.read()
-        agents_config = context.eval_context.agents.read()
-        scenarios = context.eval_context.scenarios.read()
-        async_config = eval_config.async_config or AsyncConfig()
-        error_policy: ErrorPolicy = eval_config.error_policy
-        trials: int = get_trials(eval_config)
-
-        if not eval_config.variants:
-            raise ConfigError("No variants configured in eval_config")
-
-        test_subject_config = eval_config.test_subjects[0] if eval_config.test_subjects else None
-        if not test_subject_config:
-            raise ConfigError("No test_subjects configured in eval_config")
-
-        # Load and validate prompt template for local (prompt-based) evals only
-        template_text: str = ""
-        prompt_ref: str = ""
         inputs: List[Input] = []
-
-        if eval_config.test_subject_type == "local":
-            prompt_name = test_subject_config.prompt_name or "unknown"
-            if ":" not in prompt_name:
-                prompt_ref = f"{prompt_name}:latest"
+        for scenario in scenarios:
+            variables: Dict[str, Any]
+            if isinstance(scenario.input, dict):
+                variables = dict(scenario.input)
             else:
-                prompt_ref = prompt_name
-            self.logger.info(f"Loading prompt template: {prompt_ref}")
-            try:
-                template_text = context.eval_context.get_prompt(prompt_ref)
-            except Exception as e:
-                raise ConfigError(
-                    f"Failed to load prompt template '{prompt_ref}': {str(e)}. "
-                    f"Ensure the template exists in config/prompts/"
-                ) from e
+                variables = {"input": str(scenario.input)}
+            if scenario.metadata:
+                variables = {**variables, **scenario.metadata}
 
-            self._validate_prompt_placeholders(template_text, scenarios, prompt_ref)
-
-            # Convert scenarios to PromptInput with rendered prompts (shared across all variants)
-            for scenario in scenarios:
-                if isinstance(scenario.input, dict):
-                    variables: Dict[str, Any] = dict(scenario.input)
-                else:
-                    variables = {"input": str(scenario.input)}
-                if scenario.metadata:
-                    variables = {**variables, **scenario.metadata}
-
-                rendered_prompt = self._render_template(template_text, variables)
-                prompt_input = PromptInput(
+            rendered_prompt: str = self._render_template(template_text, variables)
+            inputs.append(
+                PromptInput(
                     id=scenario.scenario_id,
                     user=rendered_prompt,
                     system=None,
@@ -244,168 +332,134 @@ class ScenarioProcessorStep(Step):
                         **(scenario.metadata or {}),
                     },
                 )
-                inputs.append(prompt_input)
-
-            self.logger.info(f"Created {len(inputs)} PromptInput objects with rendered templates")
-
-        elif (
-            eval_config.test_subject_type == "external"
-            and test_subject_config.protocol == "http"
-        ):
-            subject_config: Dict[str, Any] = test_subject_config.config or {}
-            endpoint = subject_config.get("endpoint")
-            if not endpoint:
-                raise ConfigError(
-                    "TestSubject.config.endpoint is required for protocol='http' - "
-                    "Add endpoint to test_subjects[0].config in eval_config.json"
-                )
-            method: str = str(subject_config.get("method", "POST"))
-            base_headers: Dict[str, str] = dict(subject_config.get("headers") or {})
-            auth: Any = subject_config.get("auth")
-            for scenario in scenarios:
-                # Body must satisfy ExternalTaskRequest (scaffolds validate against it):
-                # scenario_input and rendered_prompt are required fields.
-                body: Dict[str, Any] = {
-                    "scenario_id": scenario.id,
-                    "scenario_input": scenario.input,
-                    "rendered_prompt": str(scenario.input),
-                    "custom_config": subject_config,
-                }
-                if scenario.metadata:
-                    body["metadata"] = scenario.metadata
-                inputs.append(
-                    RemoteSystemInput(
-                        id=scenario.id,
-                        endpoint=endpoint,
-                        method=method,
-                        headers=base_headers,
-                        body=body,
-                        auth=auth,
-                    )
-                )
-            self.logger.info(
-                f"Created {len(inputs)} RemoteSystemInput objects for external+http"
             )
 
-        elif (
-            eval_config.test_subject_type == "external"
-            and test_subject_config.protocol == "script"
-        ):
-            subject_config_s: Dict[str, Any] = test_subject_config.config or {}
-            command: List[Any] = subject_config_s.get("command")
-            if not command or not isinstance(command, list):
-                raise ConfigError(
-                    "TestSubject.config.command is required and must be a list for protocol='script' - "
-                    "Add command to test_subjects[0].config in eval_config.json"
-                )
-            request_filename: str = str(subject_config_s.get("request_filename", "request.json"))
-            response_filename: str = str(subject_config_s.get("response_filename", "response.json"))
-            for scenario in scenarios:
-                # request_payload must satisfy ExternalTaskRequest (scaffolds validate
-                # against it): scenario_input and rendered_prompt are required fields.
-                request_payload: Dict[str, Any] = {
-                    "scenario_id": scenario.id,
-                    "scenario_input": scenario.input,
-                    "rendered_prompt": str(scenario.input),
-                    "custom_config": subject_config_s,
-                }
-                if scenario.metadata:
-                    request_payload["metadata"] = scenario.metadata
-                inputs.append(
-                    ScriptSystemInput(
-                        id=scenario.id,
-                        command=[str(c) for c in command],
-                        request_payload=request_payload,
-                        request_filename=request_filename,
-                        response_filename=response_filename,
-                    )
-                )
-            self.logger.info(
-                f"Created {len(inputs)} ScriptSystemInput objects for external+script"
-            )
+        self.logger.info(f"Created {len(inputs)} PromptInput objects with rendered templates")
+        return inputs
 
-        models = agents_config.get("_models", {})
+    def _resolve(self, context: RunContext, eval_config: EvalConfig) -> List[ResolvedVariant]:
+        """Resolve variants with the validator's resolver (ADR-2); never trust a cached result."""
+        agents_config: Dict[str, Any] = context.eval_context.agents.read()
+
+        def prompt_exists(prompt_ref: str) -> bool:
+            try:
+                context.eval_context.get_prompt(prompt_ref)
+            except Exception:  # noqa: BLE001 - any lookup failure means "not found"
+                return False
+            return True
+
+        return resolve_variants(eval_config, agents_config, prompt_exists)
+
+    async def execute(self, context: RunContext) -> None:
+        """
+        Execute scenarios through processor for all variants.
+
+        Each resolved variant runs with its own configuration: a local variant with its
+        model definition and prompt (rendered once per distinct prompt ref), an external
+        variant with inputs built from its resolved subject config.
+
+        Args:
+            context: RunContext for reading configs and writing results
+
+        Raises:
+            ConfigError: If processor configuration fails
+        """
+        eval_config: EvalConfig = cast(EvalConfig, context.eval_context.eval_config.read())
+        scenarios: List[Any] = context.eval_context.scenarios.read()
+        async_config: AsyncConfig = eval_config.async_config or AsyncConfig()
+        error_policy: ErrorPolicy = eval_config.error_policy
+        trials: int = get_trials(eval_config)
+
+        if not eval_config.variants:
+            raise ConfigError("No variants configured in eval_config")
+
+        test_subject_config: Optional[TestSubject] = (
+            eval_config.test_subjects[0] if eval_config.test_subjects else None
+        )
+        if not test_subject_config:
+            raise ConfigError("No test_subjects configured in eval_config")
+
+        variants: List[ResolvedVariant] = self._resolve(context, eval_config)
+        for variant in variants:
+            description: str = describe_variant(variant)
+            self.logger.info(description)
+            context.run_logger.info(description)
+
+        # Determine processor type based on test_subject_type and protocol
+        processor_type: str
+        if eval_config.test_subject_type == "local":
+            processor_type = "prompt_input"
+        elif test_subject_config.protocol == "script":
+            processor_type = "external_script"
+        else:
+            processor_type = "external_http"
+
+        # Local inputs depend only on the prompt ref: render once per distinct ref, and
+        # validate every ref's placeholders before any variant runs (ADR-4).
+        prompt_inputs: Dict[str, List[Input]] = {}
+        for variant in variants:
+            if isinstance(variant, LocalVariant) and variant.prompt_ref not in prompt_inputs:
+                prompt_inputs[variant.prompt_ref] = self._render_prompt_inputs(
+                    context, variant.prompt_ref, scenarios
+                )
+
         all_records: List[OutputRecord] = []
         first_test_subject: str = ""
 
         # Outer loop over all variants
-        for variant in eval_config.variants:
-            # Resolve model definition for this variant
-            if variant in models:
-                model_data = models[variant]
-                test_subject: str = (
-                    test_subject_config.system_id
-                    if eval_config.test_subject_type == "external"
-                    else test_subject_config.prompt_name
-                ) or "unknown"
-            elif variant in agents_config:
-                agent = agents_config[variant]
-                model_id = agent.get("model_id")
-                if not model_id or model_id not in models:
-                    raise ConfigError(
-                        f"Agent '{variant}' model_id '{model_id}' not found in _models"
-                    )
-                # Agent-level model_parameters override the referenced model's
-                model_data = {
-                    **models[model_id],
-                    "model_parameters": {
-                        **(models[model_id].get("model_parameters") or {}),
-                        **(agent.get("model_parameters") or {}),
-                    },
-                }
-                test_subject = agent.get("prompt") or test_subject_config.prompt_name or "unknown"
-            else:
-                raise ConfigError(f"Variant '{variant}' not found in _models or agents")
-
-            model_def = ModelDefinition.model_validate(model_data)
-            model_version: Optional[str] = model_data.get("model_version")
-
+        for variant in variants:
+            test_subject: str = variant.label
+            model_version: Optional[str] = (
+                variant.model_version if isinstance(variant, LocalVariant) else None
+            )
             if not first_test_subject:
                 first_test_subject = test_subject
 
-            # Determine processor type based on test_subject_type and protocol
-            if eval_config.test_subject_type == "local":
-                processor_type: str = "prompt_input"
-            elif (
-                eval_config.test_subject_type == "external"
-                and test_subject_config.protocol == "http"
-            ):
-                processor_type = "external_http"
-            elif (
-                eval_config.test_subject_type == "external"
-                and test_subject_config.protocol == "script"
-            ):
-                processor_type = "external_script"
+            # External inputs are built from this variant's resolved config (ADR-5).
+            inputs: List[Input]
+            timeout_seconds: Union[int, float] = async_config.task_timeout_seconds
+            if isinstance(variant, LocalVariant):
+                inputs = prompt_inputs[variant.prompt_ref]
+            elif test_subject_config.protocol == "http":
+                inputs = build_http_inputs(variant.config, scenarios)
+                self.logger.info(
+                    f"Created {len(inputs)} RemoteSystemInput objects for external+http"
+                )
+            elif processor_type == "external_script":
+                inputs = build_script_inputs(variant.config, scenarios)
+                timeout_seconds = script_timeout(variant.config, timeout_seconds)
+                self.logger.info(
+                    f"Created {len(inputs)} ScriptSystemInput objects for external+script"
+                )
             else:
-                processor_type = "external_http"
+                inputs = []
 
             self.logger.info(
-                f"Executing variant '{variant}' ({processor_type}) "
+                f"Executing variant '{variant.id}' ({processor_type}) "
                 f"for {len(scenarios)} scenarios"
             )
 
             # Create processor config
-            processor_config = ProcessorConfig(
+            processor_config: ProcessorConfig = ProcessorConfig(
                 processor_type=processor_type,
                 parallelism=async_config.num_workers,
-                timeout_seconds=async_config.task_timeout_seconds,
+                timeout_seconds=timeout_seconds,
                 error_handling="collect_all",
             )
 
             # Instantiate appropriate processor
             processor: InputProcessor
-            if processor_type == "prompt_input":
+            if isinstance(variant, LocalVariant):
                 processor = PromptInputProcessor(
                     config=processor_config,
-                    model_def=model_def,
+                    model_def=variant.model_def,
                 )
             elif processor_type == "external_http":
-                subject_cfg = test_subject_config.config or {}
                 processor = ExternalHttpProcessor(
                     config=processor_config,
                     abort_on_exec_failure=test_subject_config.abort_on_exec_failure,
                     abort_on_process_error=test_subject_config.abort_on_process_error,
-                    trace_header=subject_cfg.get("trace_header", "X-Gavel-Trace-Id"),
+                    trace_header=variant.config.get("trace_header", "X-Gavel-Trace-Id"),
                     adapter=test_subject_config.adapter or "gavel",
                 )
             elif processor_type == "external_script":
@@ -422,7 +476,10 @@ class ScenarioProcessorStep(Step):
                 )
 
             def _spool_for(
-                trial: int, variant: str = variant, model_version: Optional[str] = model_version
+                trial: int,
+                variant_id: str = variant.id,
+                test_subject: str = test_subject,
+                model_version: Optional[str] = model_version,
             ) -> Callable[[Input, ProcessorResult], None]:
                 """Build the on_result callback that stamps ``trial`` on every record."""
 
@@ -435,11 +492,11 @@ class ScenarioProcessorStep(Step):
 
                     Raises RunPolicyError immediately when the error policy requires halting.
                     """
-                    record = _make_output_record(
+                    record: OutputRecord = _make_output_record(
                         result,
                         input_item,
                         test_subject,
-                        variant,
+                        variant_id,
                         model_version=model_version,
                         trial=trial,
                     )
@@ -447,10 +504,10 @@ class ScenarioProcessorStep(Step):
                     all_records.append(record)
 
                     if result.error is not None:
-                        tier = result.metadata.get("external_tier") or classify_message(
+                        tier: str = result.metadata.get("external_tier") or classify_message(
                             result.error
                         )
-                        log_msg = f"scenario {input_item.id} failed [{tier}]: {result.error}"
+                        log_msg: str = f"scenario {input_item.id} failed [{tier}]: {result.error}"
                         self.logger.error(log_msg)
                         context.run_logger.error(log_msg)
                         if error_policy.should_halt(tier):
@@ -460,24 +517,27 @@ class ScenarioProcessorStep(Step):
 
                 return _spool_result
 
-            variant_inputs: List[Input] = _stamp_variant(inputs, variant)
+            variant_inputs: List[Input] = _stamp_variant(inputs, variant.id)
             for trial in range(trials):
-                label: str = f"{variant} trial {trial + 1}/{trials}" if trials > 1 else variant
-                executor = Executor(
+                progress_label: str = (
+                    f"{variant.id} trial {trial + 1}/{trials}" if trials > 1 else variant.id
+                )
+                executor: Executor = Executor(
                     processor=processor,
                     parallelism=async_config.num_workers,
                     error_handling="collect_all",
                     test_subject=test_subject,
-                    variant_id=label,
+                    variant_id=progress_label,
                 )
                 await executor.execute(variant_inputs, on_result=_spool_for(trial))
 
         # Store results in context for downstream steps
+        variant_ids: List[str] = eval_config.variant_ids()
         context.processor_results = all_records
         context.test_subject = first_test_subject
-        context.model_variant = ", ".join(eval_config.variants)
+        context.model_variant = ", ".join(variant_ids)
 
         self.logger.info(
             f"Executed {len(all_records)} records across "
-            f"{len(eval_config.variants)} variant(s) successfully"
+            f"{len(variant_ids)} variant(s) successfully"
         )

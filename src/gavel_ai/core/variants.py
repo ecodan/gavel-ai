@@ -186,6 +186,32 @@ def _inline_base(
     return _agent_model(entry.agent, models, agents, message, problems)
 
 
+def _is_number(value: Any) -> bool:
+    return not isinstance(value, bool) and isinstance(value, (int, float))
+
+
+def _is_int(value: Any) -> bool:
+    return not isinstance(value, bool) and isinstance(value, int)
+
+
+# model_parameters.<name> -> (check, message suffix); the provider fails late otherwise.
+_PARAMETER_CHECKS: Dict[str, Tuple[Callable[[Any], bool], str]] = {
+    "temperature": (_is_number, "temperature must be a number"),
+    "top_p": (_is_number, "top_p must be a number"),
+    "presence_penalty": (_is_number, "presence_penalty must be a number"),
+    "frequency_penalty": (_is_number, "frequency_penalty must be a number"),
+    "max_tokens": (_is_int, "max_tokens must be an integer"),
+    "seed": (_is_int, "seed must be an integer"),
+    "timeout": (
+        lambda v: _is_number(v) and v > 0, "timeout must be a positive number of seconds"
+    ),
+    "stop_sequences": (
+        lambda v: isinstance(v, list) and all(isinstance(s, str) for s in v),
+        "stop_sequences must be a list of strings",
+    ),
+}
+
+
 @dataclass
 class _LocalView:
     """The mutable local view that ``set`` paths apply to."""
@@ -240,6 +266,9 @@ def _apply_local_override(
                 f"{where}: not a supported model parameter"
                 f"{_suggest(name, sorted(SUPPORTED_MODEL_SETTINGS))}"
             )
+        check: Optional[Tuple[Callable[[Any], bool], str]] = _PARAMETER_CHECKS.get(name)
+        if check is not None and not check[0](value):
+            return f"{where}: {check[1]}"
         view.param_overrides[name] = value
         return None
     if path == "model_parameters":
@@ -293,6 +322,10 @@ def _resolve_local(
     if found:
         problems.extend(found)
         return None
+    if "prompt" in overrides:
+        # An inline prompt override labels its records with the prompt it runs, as
+        # configured (like an agent's ``prompt`` field); string variants are unchanged.
+        label = str(overrides["prompt"])
 
     # Precedence: model, then agent model_parameters, then set (shallow merge, as before).
     model_data: Dict[str, Any] = dict(models[view.model_key])

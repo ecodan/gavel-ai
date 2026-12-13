@@ -21,7 +21,7 @@ from gavel_ai.core.contexts import RunContext
 from gavel_ai.core.exceptions import ConfigError
 from gavel_ai.core.steps.base import Step, StepPhase
 from gavel_ai.models.agents import ModelDefinition
-from gavel_ai.models.config import ConversationalConfig
+from gavel_ai.models.config import ConversationalConfig, VariantEntry, VariantSpec
 from gavel_ai.models.conversation import (
     ConversationResult,
     ConversationScenario,
@@ -35,6 +35,25 @@ from gavel_ai.models.runtime import OutputRecord
 from gavel_ai.processors.turn_generator import TurnGenerator
 from gavel_ai.providers.factory import ProviderFactory
 from gavel_ai.telemetry import get_tracer
+
+
+def _string_variants(entries: List[VariantEntry]) -> List[str]:
+    """The configured variants as keys; inline variants are not supported here.
+
+    Raises:
+        ConfigError: Naming every inline variant (``variants[i] "id"``).
+    """
+    inline: List[str] = [
+        f'variants[{index}] "{entry.id}"'
+        for index, entry in enumerate(entries)
+        if isinstance(entry, VariantSpec)
+    ]
+    if inline:
+        raise ConfigError(
+            f"{', '.join(inline)}: inline variants are not supported in conversational "
+            "evals - Use _models or agent keys as variants"
+        )
+    return [entry for entry in entries if isinstance(entry, str)]
 
 
 class ConversationalProcessingStep(Step):
@@ -100,9 +119,10 @@ class ConversationalProcessingStep(Step):
             )
 
         # Get variants
-        variants: List[str] = eval_config.variants
-        if not variants:
+        entries: List[VariantEntry] = eval_config.variants
+        if not entries:
             raise ConfigError("No variants configured in eval_config")
+        variants: List[str] = _string_variants(entries)
 
         # Load scenarios (as ConversationScenario)
         scenarios = self._load_conversation_scenarios(context)
