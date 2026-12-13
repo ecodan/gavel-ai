@@ -12,9 +12,10 @@ import json
 import logging
 import tempfile
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
 from gavel_ai.core.contexts import LocalFileSystemEvalContext, LocalRunContext
@@ -307,7 +308,7 @@ def eval_builder(tmp_path: Path) -> EvalBuilder:
 
     def build(
         *,
-        variants: Optional[List[str]] = None,
+        variants: Optional[List[Any]] = None,
         models: Optional[Dict[str, Dict[str, Any]]] = None,
         agents: Optional[Dict[str, Dict[str, Any]]] = None,
         judges: Optional[List[Dict[str, Any]]] = None,
@@ -376,3 +377,31 @@ def fake_llm() -> Any:
     with patch("gavel_ai.processors.prompt_processor.ProviderFactory") as mock_factory:
         mock_factory.return_value = fake
         yield fake
+
+
+@pytest.fixture
+def http_capture(monkeypatch: pytest.MonkeyPatch) -> Iterator[List[Dict[str, Any]]]:
+    """Route every httpx.AsyncClient through a MockTransport that records requests.
+
+    The mock SUT answers ``{"status": "ok", "result": {"output": "from <path>"}}``.
+    """
+    captured: List[Dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body: Dict[str, Any] = json.loads(request.content.decode("utf-8"))
+        captured.append(
+            {"url": str(request.url), "headers": dict(request.headers), "json": body}
+        )
+        return httpx.Response(
+            200, json={"status": "ok", "result": {"output": f"from {request.url.path}"}}
+        )
+
+    transport: httpx.MockTransport = httpx.MockTransport(handler)
+    real_client: Callable[..., httpx.AsyncClient] = httpx.AsyncClient
+
+    def client_factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        kwargs["transport"] = transport
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+    yield captured

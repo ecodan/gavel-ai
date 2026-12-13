@@ -20,10 +20,9 @@ import logging
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional
+from typing import Any, Dict, List, Optional
 from unittest.mock import MagicMock, patch
 
-import httpx
 import pytest
 
 from gavel_ai.core.contexts import LocalFileSystemEvalContext, LocalRunContext
@@ -321,31 +320,6 @@ async def test_label_variants_run_without_models(tmp_path: Path) -> None:
 
 
 # ----------------------------------------------------------------------------- http
-
-
-@pytest.fixture
-def http_capture(monkeypatch: pytest.MonkeyPatch) -> Iterator[List[Dict[str, Any]]]:
-    """Route every httpx.AsyncClient through a MockTransport that records requests."""
-    captured: List[Dict[str, Any]] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        body: Dict[str, Any] = json.loads(request.content.decode("utf-8"))
-        captured.append(
-            {"url": str(request.url), "headers": dict(request.headers), "json": body}
-        )
-        return httpx.Response(
-            200, json={"status": "ok", "result": {"output": f"from {request.url.path}"}}
-        )
-
-    transport: httpx.MockTransport = httpx.MockTransport(handler)
-    real_client: Callable[..., httpx.AsyncClient] = httpx.AsyncClient
-
-    def client_factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-        kwargs["transport"] = transport
-        return real_client(*args, **kwargs)
-
-    monkeypatch.setattr(httpx, "AsyncClient", client_factory)
-    yield captured
 
 
 async def test_http_variants_hit_their_own_endpoint(

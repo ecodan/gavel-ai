@@ -47,7 +47,7 @@ next_section: "## Partition: feat/variant-resolver"
 ## Partition: feat/variant-scaffolds-docs
 
 - [x] External scaffolds (`oneshot create --type external`) use a label variant and no longer depend on `agents.json` for execution; scaffold tests (FR-7) <!-- id: 20 -->
-- [ ] End-to-end: inline-variant run re-judged, reported and compared against a string-variant baseline, ids in all outputs (FR-5) <!-- id: 21 -->
+- [x] End-to-end: inline-variant run re-judged, reported and compared against a string-variant baseline, ids in all outputs (FR-5) <!-- id: 21 -->
 - [ ] Docs: `schema-configs.md` inline variants; `schema-outputs.md` `variants.json` and external `model_version`; `schema-external-runner.md` script `env`/`timeout`, drop `args`/`working_dir`; fix `TestSubject` error text (FR-7) <!-- id: 22 -->
 - [ ] Skill: `SKILL.md` and `references/config-schema.md` inline variants, remove "`_models` keys only" claims; `cli-reference.md` if affected (FR-7) <!-- id: 23 -->
 - [ ] `release-notes.md` Unreleased entry: inline variants with examples, and a **Behaviour changes** list (external `model_version: null`, external variants no longer need a model, script `config.env`/`config.timeout` honoured, `variants.json` in `config_hash`); `CLAUDE.md` runtime conventions; README feature line; run the `update-docs` skill as the final docs pass <!-- id: 24 -->
