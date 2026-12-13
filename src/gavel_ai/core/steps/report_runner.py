@@ -159,6 +159,12 @@ class ReportRunnerStep(Step):
             (run_dir / RUN_STATS_FILE).unlink(missing_ok=True)
 
     @staticmethod
+    def _scenario_filter_field(run_context: Any) -> Dict[str, Any]:
+        """``{"scenario_filter": spec}`` when the run used ``--scenarios``, else ``{}``."""
+        spec: Any = getattr(run_context.eval_context, "scenario_filter", None)
+        return {"scenario_filter": spec} if isinstance(spec, str) else {}
+
+    @staticmethod
     def _carried_milestone_fields(manifest_file: Path) -> Dict[str, Any]:
         """Milestone flags stored by ``oneshot milestone`` in the manifest being replaced."""
         if not manifest_file.exists():
@@ -271,6 +277,7 @@ class ReportRunnerStep(Step):
                 "completed_count": len(processor_results) - failed_count,
                 "failed_count": failed_count,
                 "duration_seconds": time.time() - start_time_epoch,
+                **self._scenario_filter_field(run_context),
                 **self._carried_milestone_fields(manifest_file),
             }
 

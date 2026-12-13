@@ -57,7 +57,7 @@ One JSON record per line. Each record is an `OutputRecord` — the raw processor
 | `model_version` | `string \| null` | Model version the variant resolved to; absent in older runs |
 | `trial` | `integer` | Zero-based trial index (`execution.trials`); absent (= 0) in older runs |
 | `scenario_id` | `string` | Scenario identifier from scenarios.json |
-| `processor_output` | `string` | Raw string output from the model |
+| `processor_output` | `string` | Raw string output from the model; for external subjects, `result.output` of the response envelope (the whole `result` as JSON when it has no `output` field) |
 | `timing_ms` | `integer` | Execution wall-clock time in milliseconds |
 | `tokens_prompt` | `integer` | Prompt tokens consumed |
 | `tokens_completion` | `integer` | Completion tokens generated |
@@ -72,6 +72,7 @@ One JSON record per line. Each record is an `OutputRecord` — the raw processor
 | `trace_id` | `string` | The Gavel run ID forwarded as an HTTP header to the external system. Resolvable to a span in `telemetry.jsonl` for the same `run_id` (FR-4.3, ADR-2). **Absent on in-process (`local`) records.** |
 | `external_outcome` | `string` | Transport-observed outcome: `"process_failure"` or `"process_success_with_issue"`. Present only when `error` is non-null. |
 | `external_tier` | `string` | Pre-computed `IssueTier` (`"ERROR"` or `"WARNING"`) derived by `classify_external_outcome` from `external_outcome` and the `abort_on_*` flags. Used by the pipeline's `should_halt` path without re-deriving the tier. |
+| `result_fields` | `object` | Fields of the envelope's `result` other than `output` (e.g. `{"engine": "v2"}`). Present only when `result` has an `output` field and other fields. |
 
 **Record key:** `(scenario_id, variant_id, trial)`
 
@@ -233,6 +234,7 @@ Written by the report step on every judge pass.
 |-------|------|-------------|
 | `timestamp`, `run_id`, `eval_name`, `config_hash` | | Identity of the run |
 | `scenario_count` | `integer` | Number of **distinct** scenario ids |
+| `scenario_filter` | `string` | The `oneshot run --scenarios` selection (e.g. `"7-8"`); absent when every scenario ran. Kept when the run is re-judged |
 | `variant_count` | `integer` | Number of variants |
 | `trials` | `integer` | Trials per (scenario, variant) |
 | `gavel_version` | `string` | Installed `gavel-ai` version (`importlib.metadata`) |

@@ -121,7 +121,7 @@ as `request.json` in the subprocess temp directory).
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `status` | `"ok" \| "error"` | yes | Top-level outcome. `"ok"` = success (possibly with an attached `issue`); `"error"` = the SUT self-reported failure |
-| `result` | `object \| null` | no (default `null`) | Task output content. Callers should use `result.output` (string) as the primary processor output; additional fields are passed through in `metadata` |
+| `result` | `object \| null` | no (default `null`) | Task output content. `result.output` (string) is stored as the record's `processor_output`; the other `result` fields go to `metadata.result_fields`. A `result` without an `output` field is stored whole, as JSON |
 | `metadata` | `object` | no (default `{}`) | SUT-reported timing and custom fields (e.g. `timing_ms`, `tokens`, `model`) |
 | `issue` | `ExternalIssue \| null` | no (default `null`) | Structured error/warning when the SUT encountered an internal problem. Present even when `status: "ok"` for `PROCESS_SUCCESS_WITH_ISSUE` tier |
 | `trace_id` | `string \| null` | no (default `null`) | Echo of the inbound `trace_id` for debugging on the SUT side |

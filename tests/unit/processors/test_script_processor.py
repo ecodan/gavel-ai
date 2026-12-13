@@ -71,7 +71,7 @@ class TestScriptProcessorHappyPath:
         result = await processor.process([input_item])
 
         assert result.error is None, f"Unexpected error: {result.error}"
-        assert result.output == '{"output": "test_output"}'
+        assert result.output == "test_output"  # result.output, not the whole result object
         assert result.metadata.get("total_latency_ms", -1) >= 0
 
     @pytest.mark.asyncio
@@ -280,3 +280,56 @@ class TestScriptProcessorPathConfinement:
         # Path traversal detected → PROCESS_FAILURE
         assert result.error is not None
         assert "outside" in result.error or "traversal" in result.error.lower() or "boundary" in result.error
+
+
+def _responder(tmp_path: Path, response: dict) -> List[str]:
+    """A script in ``tmp_path`` that writes ``response`` as its response document."""
+    script: Path = tmp_path / "respond.py"
+    script.write_text(
+        "import json, pathlib\n"
+        f"pathlib.Path('response.json').write_text(json.dumps({response!r}))\n",
+        encoding="utf-8",
+    )
+    return [sys.executable, str(script)]
+
+
+@pytest.mark.unit
+class TestScriptProcessorResultOutput:
+    """``result.output`` is the processor output; other ``result`` fields go to metadata."""
+
+    @pytest.mark.asyncio
+    async def test_extra_result_fields_go_to_metadata(self, tmp_path: Path) -> None:
+        command: List[str] = _responder(
+            tmp_path,
+            {"status": "ok", "result": {"output": "clip transcript", "engine": "whisper"}},
+        )
+        result = await ScriptInputProcessor(_make_config()).process([_make_input(command)])
+
+        assert result.error is None
+        assert result.output == "clip transcript"
+        assert result.metadata["result_fields"] == {"engine": "whisper"}
+
+    @pytest.mark.asyncio
+    async def test_output_with_issue_is_the_processor_output(self, tmp_path: Path) -> None:
+        command: List[str] = _responder(
+            tmp_path,
+            {
+                "status": "ok",
+                "result": {"output": "partial"},
+                "issue": {"code": "W1", "level": "warning", "message": "degraded"},
+            },
+        )
+        result = await ScriptInputProcessor(_make_config()).process([_make_input(command)])
+
+        assert result.output == "partial"
+        assert result.metadata["external_outcome"] == ExternalOutcome.PROCESS_SUCCESS_WITH_ISSUE.value
+
+    @pytest.mark.asyncio
+    async def test_result_without_output_field_is_kept_as_json(self, tmp_path: Path) -> None:
+        command: List[str] = _responder(
+            tmp_path, {"status": "ok", "result": {"label": "cat", "confidence": 0.9}}
+        )
+        result = await ScriptInputProcessor(_make_config()).process([_make_input(command)])
+
+        assert json.loads(result.output) == {"label": "cat", "confidence": 0.9}
+        assert "result_fields" not in result.metadata

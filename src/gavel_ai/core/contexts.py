@@ -26,6 +26,7 @@ from gavel_ai.core.adapters.data_sources import (
     StructDataSource,
 )
 from gavel_ai.core.exceptions import ConfigError, ResourceNotFoundError
+from gavel_ai.core.scenario_filter import SelectedScenarioSource
 from gavel_ai.models import ConversationResult, EvalConfig, OutputRecord, Scenario
 from gavel_ai.models.runtime import JudgedRecord
 
@@ -213,16 +214,24 @@ class LocalFileSystemEvalContext(EvalContext):
             └── scenarios.json (or .csv)
     """
 
-    def __init__(self, eval_name: str, eval_root: Path = Path(".gavel/evaluations")):
+    def __init__(
+        self,
+        eval_name: str,
+        eval_root: Path = Path(".gavel/evaluations"),
+        scenario_filter: Optional[str] = None,
+    ):
         """
         Initialize evaluation context.
 
         Args:
             eval_name: Name of the evaluation
             eval_root: Root directory for evaluations (default: .gavel/evaluations)
+            scenario_filter: Optional ``--scenarios`` selection (see ``core/scenario_filter.py``);
+                when set, ``scenarios`` yields only the selected scenarios.
         """
         self._eval_name: str = eval_name
         self._eval_root: Path = eval_root
+        self._scenario_filter: Optional[str] = scenario_filter
 
         # Initialize storage backend
         self._storage = LocalStorageBackend(self._eval_root / eval_name)
@@ -245,6 +254,11 @@ class LocalFileSystemEvalContext(EvalContext):
     def eval_root(self) -> Path:
         """Evaluation root directory."""
         return self._eval_root
+
+    @property
+    def scenario_filter(self) -> Optional[str]:
+        """The ``--scenarios`` selection applied to ``scenarios``, or ``None``."""
+        return self._scenario_filter
 
     @property
     def eval_dir(self) -> Path:
@@ -298,9 +312,12 @@ class LocalFileSystemEvalContext(EvalContext):
         """
         if self._scenarios_source is None:
             scenarios_path: str = self._resolve_scenarios_path()
-            self._scenarios_source = RecordDataSource(
+            source: RecordDataSource[Scenario] = RecordDataSource(
                 self._storage, scenarios_path, schema=Scenario
             )
+            if self._scenario_filter is not None:
+                source = SelectedScenarioSource(source, self._scenario_filter)
+            self._scenarios_source = source
         return self._scenarios_source
 
     def _resolve_scenarios_path(self) -> str:

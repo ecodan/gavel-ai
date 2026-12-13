@@ -1,5 +1,14 @@
 # Release Notes
 
+## Unreleased
+
+**Fixes (from early external-subject users):**
+
+- **External output is `result.output`.** Script and HTTP subjects stored the whole `result` object (`{"output": "..."}`) as `processor_output`, so judges saw JSON instead of the system's text. `result.output` is now stored, as the external-runner schema documents, and the other `result` fields go to `metadata.result_fields`. A `result` without an `output` field is still stored whole, as JSON. Judges written to unwrap the JSON should accept plain text; re-run (not only re-judge) to get plain-text outputs.
+- **`oneshot run --scenarios` works.** The option was accepted and ignored, so every scenario ran. It now selects 1-based positions, ranges and scenario ids (`7-8`, `1,3,5-9`, `clip-07`). The run's `.config/scenarios.json` snapshot holds only the selected scenarios and `manifest.json` records `scenario_filter`. An empty, malformed or out-of-range selection exits 2 before a run is created.
+- **External requests carry `variant_id`.** Each external request's `metadata` includes the configured variant key, so one script or endpoint can serve several variants and one run can compare them.
+- **`httpx` is a declared dependency** (the HTTP transport imports it).
+
 ## 0.4.0
 
 Trustworthy scores: confidence intervals, trials, a scorer library, full classical-ML metrics, run comparison and CI gates.

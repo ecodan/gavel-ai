@@ -75,4 +75,58 @@ def test_external_script_scaffold_runs_end_to_end(monkeypatch, tmp_path, dummy_j
 
         record = json.loads(results_raw[0])
         assert not record.get("error")
-        assert "SUT response for scenario" in record["processor_output"]
+        # result.output is the stored output, not the whole {"output": ...} result object
+        assert record["processor_output"].startswith("SUT response for scenario")
+
+
+def _scaffold_with_scenarios(eval_root: Path, scenario_ids: list) -> Path:
+    """Create the external scaffold with a dummy judge and the given scenarios."""
+    result = runner.invoke(app, ["create", "--eval", "ext_filter", "--type", "external"])
+    assert result.exit_code == 0, result.stdout
+    eval_dir: Path = eval_root / "ext_filter"
+    config_path: Path = eval_dir / "config" / "eval_config.json"
+    config: dict = json.loads(config_path.read_text())
+    config["test_subjects"][0]["judges"] = [{"name": "dummy_pass", "type": "dummy_pass"}]
+    config_path.write_text(json.dumps(config))
+    scenarios_path: Path = eval_dir / "data" / config["scenarios"]["name"]
+    scenarios_path.write_text(
+        json.dumps([{"id": sid, "input": f"clip {sid}"} for sid in scenario_ids])
+    )
+    return eval_dir
+
+
+def test_scenarios_filter_runs_only_selected(monkeypatch, tmp_path, dummy_judge, capsys):
+    """--scenarios 2-3 on an external eval runs exactly those scenarios (parfait finding #3)."""
+    eval_root = tmp_path / ".gavel" / "evaluations"
+    eval_root.mkdir(parents=True)
+    monkeypatch.setattr("gavel_ai.cli.commands.oneshot.resolve_eval_root", lambda _: eval_root)
+
+    with capsys.disabled():
+        eval_dir = _scaffold_with_scenarios(eval_root, ["c1", "c2", "c3", "c4"])
+        result = runner.invoke(app, ["run", "--eval", "ext_filter", "--scenarios", "2-3"])
+        assert result.exit_code == 0, (result.stdout, result.exception)
+
+    (run_dir,) = list((eval_dir / "runs").iterdir())
+    records = [json.loads(line) for line in (run_dir / "results_raw.jsonl").read_text().splitlines()]
+    assert sorted(r["scenario_id"] for r in records) == ["c2", "c3"]
+
+    snapshot = json.loads((run_dir / ".config" / "scenarios.json").read_text())
+    assert [s.get("scenario_id", s.get("id")) for s in snapshot] == ["c2", "c3"]
+
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    assert manifest["scenario_filter"] == "2-3"
+    assert manifest["scenario_count"] == 2
+
+
+def test_invalid_scenarios_filter_is_usage_error(monkeypatch, tmp_path, dummy_judge, capsys):
+    """An out-of-range --scenarios exits 2 before any run directory is created."""
+    eval_root = tmp_path / ".gavel" / "evaluations"
+    eval_root.mkdir(parents=True)
+    monkeypatch.setattr("gavel_ai.cli.commands.oneshot.resolve_eval_root", lambda _: eval_root)
+
+    with capsys.disabled():
+        eval_dir = _scaffold_with_scenarios(eval_root, ["c1", "c2"])
+        result = runner.invoke(app, ["run", "--eval", "ext_filter", "--scenarios", "7-8"])
+
+    assert result.exit_code == 2
+    assert not (eval_dir / "runs").exists() or not any((eval_dir / "runs").iterdir())
