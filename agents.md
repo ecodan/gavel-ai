@@ -8,7 +8,7 @@
 gavel-ai/
 ├── src/gavel_ai/
 │   ├── cli/              # Command orchestration (oneshot, conversational, autotune)
-│   ├── core/             # Models, steps, retry logic, exceptions; score_table, run_stats, compare, baselines, gates
+│   ├── core/             # Models, steps, retry logic, exceptions; variants (resolver), score_table, run_stats, compare, baselines, gates
 │   ├── processors/       # OneShot and Conversational execution
 │   ├── judges/           # Judge adapters (DeepEval), scorers, python/plugin judges, deterministic metrics
 │   ├── reporters/        # Jinja2 report generation (HTML, Markdown)
