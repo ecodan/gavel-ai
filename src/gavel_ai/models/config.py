@@ -278,7 +278,7 @@ class TestSubject(BaseModel):
                 raise ValueError(
                     "TestSubject.config for protocol='script' must not include 'endpoint' "
                     "(that is an 'http' protocol field) - expected keys like "
-                    "command/args/working_dir/timeout/request_filename/response_filename"
+                    "command/env/timeout/request_filename/response_filename"
                 )
         return self
 

@@ -27,6 +27,8 @@ Run artifacts are stored under `.gavel/evaluations/{eval_name}/runs/{run_id}/`.
         ├── .config/                    # Snapshot of configs used for this run
         │   ├── eval_config.json
         │   ├── agents.json
+        │   ├── variants.json           # What each variant resolved to (configured values)
+        │   ├── scenarios.json
         │   ├── prompts/
         │   └── snapshot_metadata.json
         ├── .workflow_status            # Step completion log (JSONL, append-only)
@@ -52,9 +54,9 @@ One JSON record per line. Each record is an `OutputRecord` — the raw processor
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `test_subject` | `string` | Test subject identifier (prompt name or remote system ID) |
-| `variant_id` | `string` | The configured variant key (an entry of `eval_config.variants`; unique per run). Runs written before trials existed hold the model version string here instead. |
-| `model_version` | `string \| null` | Model version the variant resolved to; absent in older runs |
+| `test_subject` | `string` | Test subject identifier: the prompt name (or the base agent's `prompt` label; an inline `prompt` override's value, e.g. `assistant:v2`) for local subjects, `system_id` for external ones |
+| `variant_id` | `string` | The configured variant id: a string entry of `eval_config.variants`, or an inline variant's `id` (unique per run). Runs written before trials existed hold the model version string here instead. |
+| `model_version` | `string \| null` | Model version the variant resolved to (local subjects); always `null` for external subjects, whose variants are labels (older external runs carry the model of the `_models`/agent entry the variant had to name); absent in older runs |
 | `trial` | `integer` | Zero-based trial index (`execution.trials`); absent (= 0) in older runs |
 | `scenario_id` | `string` | Scenario identifier from scenarios.json |
 | `processor_output` | `string` | Raw string output from the model; for external subjects, `result.output` of the response envelope (the whole `result` as JSON when it has no `output` field) |
@@ -232,7 +234,7 @@ Written by the report step on every judge pass.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `timestamp`, `run_id`, `eval_name`, `config_hash` | | Identity of the run |
+| `timestamp`, `run_id`, `eval_name`, `config_hash` | | Identity of the run. `config_hash` is a sha256 over the snapshot's `agents.json`, `eval_config.json`, `scenarios.json` and, when present, `variants.json`: changing a variant override changes it, and runs that have `variants.json` hash differently from older runs of the same config (`compare` relies on each judge's `config_hash`, not this one) |
 | `scenario_count` | `integer` | Number of **distinct** scenario ids |
 | `scenario_filter` | `string` | The `oneshot run --scenarios` selection (e.g. `"7-8"`); absent when every scenario ran. Kept when the run is re-judged |
 | `variant_count` | `integer` | Number of variants |
@@ -300,10 +302,51 @@ Created by `snapshot_run_config()` at the start of each run. Captures the exact 
 .config/
 ├── eval_config.json          # Copy of config/eval_config.json at run time
 ├── agents.json               # Copy of config/agents.json at run time
+├── variants.json             # Resolved variants (see below)
+├── scenarios.json            # The scenarios this run used (after --scenarios)
 ├── prompts/                  # Copy of all prompt files used
 │   └── {name}.toml
 └── snapshot_metadata.json    # Snapshot metadata
 ```
+
+`eval_config.json` is the parsed config: inline variants stay objects, written with `set`.
+
+### variants.json
+
+What each variant resolved to, in config order, built by the same resolver that validated and
+executed the run (`core/variants.py`). Values are recorded **as configured**: a
+`"{{API_TOKEN}}"` header stays a placeholder, and a local model's `provider_auth` is not part of
+the resolved view, so it never appears. Not written when the variants do not resolve (the run
+then fails validation). Runs from before inline variants have no `variants.json`; readers
+identify their variants from `eval_config.json`.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `schema_version` | `integer` | `1` |
+| `variants[].id` | `string` | Variant id (records' `variant_id`) |
+| `variants[].kind` | `"string" \| "inline"` | How the variant was configured |
+| `variants[].base` | `object \| null` | Local: `{"model": key}` or `{"agent": key}`; external: `null` |
+| `variants[].set` | `object` | The inline `set` map as configured (`{}` for string variants) |
+| `variants[].resolved` | `object` | Local: `model` (the `_models` key), `model_version`, `model_parameters` (merged), `prompt` (`name:version` or `name:latest`). External: `config` (the resolved `test_subjects[0].config`) |
+
+```json
+{
+  "schema_version": 1,
+  "variants": [
+    {"id": "claude-hot", "kind": "inline", "base": {"agent": "claude-standard"},
+     "set": {"model_parameters.temperature": 0.9},
+     "resolved": {"model": "claude-standard-model", "model_version": "claude-haiku-4-5-20251001",
+                  "model_parameters": {"temperature": 0.9, "max_tokens": 4096},
+                  "prompt": "assistant:latest"}},
+    {"id": "sut-v2", "kind": "inline", "base": null,
+     "set": {"config.env.ENGINE": "whisper"},
+     "resolved": {"config": {"command": ["python", "sut.py"], "env": {"ENGINE": "whisper"}}}}
+  ]
+}
+```
+
+(The two entries come from different evals — local and external — and are shown together for
+brevity; one run's variants are all local or all external.)
 
 ### snapshot_metadata.json
 
