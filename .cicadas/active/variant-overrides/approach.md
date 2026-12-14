@@ -180,6 +180,30 @@ cli
 4. Live QA runbook; run it and record results in the PR.
 5. Final `update-docs` pass and release notes.
 
+#### As built (P3)
+- Scaffold: `oneshot create --type external` writes `variants: ["baseline"]` and an
+  `agents.json` with only `_models` (`generate_agents_config(include_agents=False)`); local,
+  conversational, autotune scaffolds unchanged. Tests in `test_scaffold_materialize.py` and
+  `test_oneshot_external_script_e2e.py` (runs with an `agents.json` of `{}`).
+- Task 21 lives in the acceptance suite as its SC6 test (an agent arm migrated to the
+  equivalent inline variant with the same id compares with delta 0; the new arm is listed as
+  unmatched).
+- Acceptance suite `tests/integration/test_variant_overrides_acceptance.py`: 42 CLI-driven
+  tests. Reuses `eval_builder`/`fake_llm`; `http_capture` moved from the P2 test module to
+  `tests/conftest.py` (the P1 regression test keeps its own copy, untouched); the
+  `eval_builder` `variants` hint widened to `List[Any]`.
+- Divergence from task 25's wording "no run directory": a rejected run still creates its run
+  directory, which holds `run.log` (the error panel points to it), so the tests assert no
+  records, no `variants.json`, no report, no model/subject/http call instead.
+- FR-6 autotune `prompt` rejection is also covered through `gavel autotune run`.
+- Live runbook `scripts/qa/variant_overrides_live.sh` ran green once (claude-haiku, 9 records;
+  external env scaffold, 4 records).
+- `models/config.py`: only the authorized `TestSubject` error-text edit. The `JudgeConfig`
+  script error text still lists `args/working_dir` (external judges; out of scope).
+- Found, not fixed (outside P3 scope, pre-existing): `ProviderFactory.call_agent` reads
+  `response.usage` as an attribute, but pydantic-ai's `usage` is a method, so
+  `tokens_prompt`/`tokens_completion` are always 0 for local runs.
+
 ## Sequencing
 
 Strictly sequential: P2 needs the resolver and the regression test from P1; P3 documents and
