@@ -126,12 +126,11 @@ tin = sum(r.get("tokens_prompt") or 0 for r in raw)
 tout = sum(r.get("tokens_completion") or 0 for r in raw)
 print(f"A    run {run.name}: 9 records, 0 errors, variants {ids}")
 print(f"A    has_answer means: " + ", ".join(f"{k}={v:.2f}" for k, v in means.items()))
-if tin or tout:  # claude-haiku-4-5: $1 / $5 per MTok
-    print(f"A    tokens in/out {tin}/{tout}, approx cost ${tin / 1e6 * 1.0 + tout / 1e6 * 5.0:.4f}")
-else:
-    # Records carry no token counts when the provider usage is not captured; bound the
-    # cost from the prompts (< 100 tokens each) and max_tokens (32).
-    print(f"A    tokens not recorded; cost bound 9 x (100 in + 32 out) = ${9 * (100 * 1.0 + 32 * 5.0) / 1e6:.4f}")
+# Every live record must carry the provider's token usage (it used to be always 0).
+assert all((r.get("tokens_prompt") or 0) > 0 and (r.get("tokens_completion") or 0) > 0 for r in raw), \
+    "records are missing token usage"
+# claude-haiku-4-5: $1 / $5 per MTok
+print(f"A    tokens in/out {tin}/{tout}, approx cost ${tin / 1e6 * 1.0 + tout / 1e6 * 5.0:.4f}")
 PY
 fi
 
