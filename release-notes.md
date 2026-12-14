@@ -1,6 +1,8 @@
 # Release Notes
 
-## Unreleased
+## 0.5.0
+
+Inline variant overrides (compare models, parameters, prompt versions or external-subject settings in one run) and fixes from early external-subject users.
 
 **New: inline variants.** A `variants` entry can now be an object that derives an arm from a base with a few overrides, so one run (one scenario snapshot, one set of judges, paired statistics) can compare models, parameters, prompt versions or external-subject settings without an `agents.json` agent per combination. String variants work exactly as before.
 
