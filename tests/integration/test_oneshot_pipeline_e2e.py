@@ -27,9 +27,17 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from pydantic_ai import Agent
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.usage import RequestUsage
+
 from gavel_ai.core.contexts import LocalFileSystemEvalContext, LocalRunContext
 from gavel_ai.core.exceptions import ConfigError
+from gavel_ai.core.run_metrics import RunMetrics, compute_run_metrics
 from gavel_ai.core.steps.scenario_processor import ScenarioProcessorStep
+from gavel_ai.models.runtime import OutputRecord
+from gavel_ai.providers.factory import ProviderFactory
 
 
 # ---------------------------------------------------------------------------
@@ -494,3 +502,35 @@ class TestPromptLoadingFromFilesystem:
         second = ctx.get_prompt("cached:v1")
 
         assert first == second == "original"
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_token_usage_reaches_records_and_run_metrics(
+    eval_dir: Path, eval_name: str, tmp_path: Path, logger: logging.Logger
+) -> None:
+    """Regression: local records carried 0 tokens because ``AgentRunResult.usage`` is a
+    method. Only the model is replaced (a real pydantic-ai ``FunctionModel`` reporting
+    usage); ``ProviderFactory.call_agent`` and the processor run unpatched."""
+
+    def respond(messages: List[ModelMessage], info: AgentInfo) -> ModelResponse:
+        return ModelResponse(
+            parts=[TextPart('{"headlines": []}')],
+            usage=RequestUsage(input_tokens=42, output_tokens=8),
+        )
+
+    def fake_create_agent(self: ProviderFactory, model_def: Any, **kwargs: Any) -> Agent:
+        return Agent(FunctionModel(respond))
+
+    run_ctx: LocalRunContext = make_run_ctx(eval_dir, eval_name, tmp_path)
+    with patch.object(ProviderFactory, "create_agent", fake_create_agent):
+        await ScenarioProcessorStep(logger).execute(run_ctx)
+
+    records: List[OutputRecord] = list(run_ctx.processor_results or [])
+    assert len(records) == 2
+    assert all(r.error is None for r in records)
+    assert [(r.tokens_prompt, r.tokens_completion) for r in records] == [(42, 8), (42, 8)]
+
+    metrics: RunMetrics = compute_run_metrics(records)
+    assert metrics.tokens_prompt_total == 84
+    assert metrics.tokens_completion_total == 16

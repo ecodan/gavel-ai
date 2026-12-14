@@ -81,6 +81,23 @@ def to_model_settings(
     return cast(ModelSettings, settings)
 
 
+def usage_tokens(response: Any) -> Tuple[int, int]:
+    """Return ``(input_tokens, output_tokens)`` from a pydantic-ai run result.
+
+    ``AgentRunResult.usage`` is a method returning ``RunUsage``; reading it as an
+    attribute (as gavel used to) yields a bound method with no token fields,
+    so every local record reported 0 tokens. A result without usage yields ``(0, 0)``.
+    """
+    usage: Any = getattr(response, "usage", None)
+    if callable(usage):
+        usage = usage()
+    if usage is None:
+        return 0, 0
+    input_tokens: int = int(getattr(usage, "input_tokens", 0) or 0)
+    output_tokens: int = int(getattr(usage, "output_tokens", 0) or 0)
+    return input_tokens, output_tokens
+
+
 class ProviderResult(BaseModel):
     """Result from provider LLM call."""
 
@@ -311,20 +328,15 @@ class ProviderFactory:
                 # Extract metadata
                 metadata: Dict[str, Any] = {}
 
-                # Tokens (if available)
-                prompt_tokens = 0
-                completion_tokens = 0
-                if hasattr(response, "usage") and response.usage:
-                    prompt_tokens = getattr(response.usage, "input_tokens", None) or getattr(response.usage, "prompt_tokens", 0)
-                    completion_tokens = getattr(response.usage, "output_tokens", None) or getattr(response.usage, "completion_tokens", 0)
-                    total_tokens = prompt_tokens + completion_tokens
-                    metadata["tokens"] = {
-                        "prompt": prompt_tokens,
-                        "completion": completion_tokens,
-                        "total": total_tokens,
-                    }
-                else:
-                    metadata["tokens"] = {"prompt": 0, "completion": 0, "total": 0}
+                # Tokens (0 when the provider reports no usage)
+                prompt_tokens: int
+                completion_tokens: int
+                prompt_tokens, completion_tokens = usage_tokens(response)
+                metadata["tokens"] = {
+                    "prompt": prompt_tokens,
+                    "completion": completion_tokens,
+                    "total": prompt_tokens + completion_tokens,
+                }
 
                 # Provider info
                 # Extract provider from agent model

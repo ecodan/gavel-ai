@@ -1,19 +1,36 @@
-import pytest
-
-pytestmark = pytest.mark.unit
 """
 Unit tests for provider factory.
 
 Tests Pydantic-AI integration and provider abstraction.
 """
 
+from types import SimpleNamespace
+from typing import Any, List
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from pydantic_ai import Agent
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.usage import RequestUsage
 
-from gavel_ai.models.agents import ModelDefinition
 from gavel_ai.core.exceptions import ProcessorError
-from gavel_ai.providers.factory import ProviderFactory, ProviderResult
+from gavel_ai.models.agents import ModelDefinition
+from gavel_ai.providers.factory import ProviderFactory, ProviderResult, usage_tokens
+
+pytestmark = pytest.mark.unit
+
+
+def _usage_agent(text: str, input_tokens: int, output_tokens: int) -> Agent:
+    """A real pydantic-ai agent whose model reports the given token usage."""
+
+    def respond(messages: List[ModelMessage], info: AgentInfo) -> ModelResponse:
+        return ModelResponse(
+            parts=[TextPart(text)],
+            usage=RequestUsage(input_tokens=input_tokens, output_tokens=output_tokens),
+        )
+
+    return Agent(FunctionModel(respond))
 
 
 class TestProviderFactory:
@@ -146,18 +163,9 @@ class TestProviderExecution:
         """Test calling agent with prompt returns result."""
         factory = ProviderFactory()
 
-        # Create mock agent
-        mock_agent = MagicMock()
-        mock_agent.model = "anthropic:claude-3-5-sonnet-latest"
+        agent = _usage_agent("Test response", input_tokens=10, output_tokens=20)
 
-        mock_response = MagicMock()
-        mock_response.output = "Test response"
-        mock_response.usage.input_tokens = 10
-        mock_response.usage.output_tokens = 20
-
-        mock_agent.run = AsyncMock(return_value=mock_response)
-
-        result = await factory.call_agent(mock_agent, "Test prompt")
+        result = await factory.call_agent(agent, "Test prompt")
 
         assert isinstance(result, ProviderResult)
         assert result.output == "Test response"
@@ -168,22 +176,24 @@ class TestProviderExecution:
         """Test metadata extraction from provider response."""
         factory = ProviderFactory()
 
-        # Create mock agent
-        mock_agent = MagicMock()
-        mock_agent.model = "anthropic:claude-3-5-sonnet-latest"
+        agent = _usage_agent("Response", input_tokens=50, output_tokens=100)
 
-        mock_response = MagicMock()
-        mock_response.output = "Response"
-        mock_response.usage.input_tokens = 50
-        mock_response.usage.output_tokens = 100
-
-        mock_agent.run = AsyncMock(return_value=mock_response)
-
-        result = await factory.call_agent(mock_agent, "Prompt")
+        result = await factory.call_agent(agent, "Prompt")
 
         assert result.metadata["tokens"]["prompt"] == 50
         assert result.metadata["tokens"]["completion"] == 100
         assert result.metadata["tokens"]["total"] == 150
+
+    @pytest.mark.asyncio
+    async def test_call_agent_reports_provider_from_model_string(self):
+        """The provider is the prefix of the agent's model string."""
+        factory = ProviderFactory()
+        mock_agent = MagicMock()
+        mock_agent.model = "anthropic:claude-3-5-sonnet-latest"
+        mock_agent.run = AsyncMock(return_value=SimpleNamespace(output="Response", usage=None))
+
+        result = await factory.call_agent(mock_agent, "Prompt")
+
         assert result.metadata["provider"] == "anthropic"
 
     @pytest.mark.asyncio
@@ -218,3 +228,31 @@ class TestProviderExecution:
 
         assert result.output == "Response without usage"
         assert result.metadata["tokens"]["total"] == 0
+
+
+class TestUsageTokens:
+    """usage_tokens() reads pydantic-ai's RunUsage (AgentRunResult.usage is a method)."""
+
+    @pytest.mark.asyncio
+    async def test_reads_tokens_from_a_real_run_result(self) -> None:
+        result: Any = await _usage_agent("ok", input_tokens=11, output_tokens=7).run("hi")
+
+        assert callable(result.usage)  # the reason gavel reported 0 tokens before
+        assert usage_tokens(result) == (11, 7)
+
+    def test_accepts_a_usage_object_attribute(self) -> None:
+        response = SimpleNamespace(usage=SimpleNamespace(input_tokens=3, output_tokens=4))
+
+        assert usage_tokens(response) == (3, 4)
+
+    @pytest.mark.parametrize(
+        "response",
+        [SimpleNamespace(), SimpleNamespace(usage=None), SimpleNamespace(usage=lambda: None)],
+    )
+    def test_missing_usage_is_zero(self, response: Any) -> None:
+        assert usage_tokens(response) == (0, 0)
+
+    def test_none_token_fields_are_zero(self) -> None:
+        response = SimpleNamespace(usage=SimpleNamespace(input_tokens=None, output_tokens=None))
+
+        assert usage_tokens(response) == (0, 0)

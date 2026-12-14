@@ -1,5 +1,11 @@
 # Release Notes
 
+## Unreleased
+
+**Fixes:**
+
+- **Token counts are recorded for local subjects.** `tokens_prompt` / `tokens_completion` on every local record were always 0, because pydantic-ai's `AgentRunResult.usage` is a method and gavel read it as an attribute. Records now carry the provider's reported input/output tokens, so `gavel oneshot analyze` token totals and the telemetry LLM-call metadata are real. Runs made before this fix keep their 0 counts; re-run to get usage.
+
 ## 0.5.0
 
 Inline variant overrides (compare models, parameters, prompt versions or external-subject settings in one run) and fixes from early external-subject users.
