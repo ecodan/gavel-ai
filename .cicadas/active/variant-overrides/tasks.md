@@ -16,7 +16,7 @@ index:
   partition_two: "## Partition: feat/variant-execution"
   partition_three: "## Partition: feat/variant-scaffolds-docs"
   initiative_boundary: "## Initiative Boundary"
-next_section: "## Partition: feat/variant-resolver"
+next_section: "## Initiative Boundary"
 ---
 
 # Tasks: Variant Overrides
@@ -46,14 +46,14 @@ next_section: "## Partition: feat/variant-resolver"
 
 ## Partition: feat/variant-scaffolds-docs
 
-- [ ] External scaffolds (`oneshot create --type external`) use a label variant and no longer depend on `agents.json` for execution; scaffold tests (FR-7) <!-- id: 20 -->
-- [ ] End-to-end: inline-variant run re-judged, reported and compared against a string-variant baseline, ids in all outputs (FR-5) <!-- id: 21 -->
-- [ ] Docs: `schema-configs.md` inline variants; `schema-outputs.md` `variants.json` and external `model_version`; `schema-external-runner.md` script `env`/`timeout`, drop `args`/`working_dir`; fix `TestSubject` error text (FR-7) <!-- id: 22 -->
-- [ ] Skill: `SKILL.md` and `references/config-schema.md` inline variants, remove "`_models` keys only" claims; `cli-reference.md` if affected (FR-7) <!-- id: 23 -->
-- [ ] `release-notes.md` Unreleased entry: inline variants with examples, and a **Behaviour changes** list (external `model_version: null`, external variants no longer need a model, script `config.env`/`config.timeout` honoured, `variants.json` in `config_hash`); `CLAUDE.md` runtime conventions; README feature line; run the `update-docs` skill as the final docs pass <!-- id: 24 -->
-- [ ] QA acceptance suite `tests/integration/test_variant_overrides_acceptance.py`, driven through the real CLI (`CliRunner`, real tmp eval dirs, only `ProviderFactory` patched; external subjects as real fixture scripts and `httpx.MockTransport`). One test per brief Success Criterion, plus: string-variant backward compatibility (old fixture runs and old external scaffolds), every validation rejection reaching the CLI as exit 1 with the variant/path message and no run directory, secret redaction in `variants.json`, `config_hash` change on override change, gates and `stats.reference_variant` addressing inline ids, `--scenarios` combined with inline variants, and trials > 1 with inline variants <!-- id: 25 -->
-- [ ] Live QA runbook `scripts/qa/variant_overrides_live.sh` (real provider keys from env, skipped when absent): local temperature + prompt-version variants; external script scaffold with two `env` variants; asserts exit codes and inspects `variants.json`, `run_stats.json` and the report. Run it and record the output summary in the PR <!-- id: 27 -->
-- [ ] Reflect; Code Review; full suite green (unit + integration, run twice to catch flakes); ruff; mypy shows no new errors <!-- id: 26 -->
+- [x] External scaffolds (`oneshot create --type external`) use a label variant and no longer depend on `agents.json` for execution; scaffold tests (FR-7) <!-- id: 20 -->
+- [x] End-to-end: inline-variant run re-judged, reported and compared against a string-variant baseline, ids in all outputs (FR-5) <!-- id: 21 -->
+- [x] Docs: `schema-configs.md` inline variants; `schema-outputs.md` `variants.json` and external `model_version`; `schema-external-runner.md` script `env`/`timeout`, drop `args`/`working_dir`; fix `TestSubject` error text (FR-7) <!-- id: 22 -->
+- [x] Skill: `SKILL.md` and `references/config-schema.md` inline variants, remove "`_models` keys only" claims; `cli-reference.md` if affected (FR-7) <!-- id: 23 -->
+- [x] `release-notes.md` Unreleased entry: inline variants with examples, and a **Behaviour changes** list (external `model_version: null`, external variants no longer need a model, script `config.env`/`config.timeout` honoured, `variants.json` in `config_hash`); `CLAUDE.md` runtime conventions; README feature line; run the `update-docs` skill as the final docs pass <!-- id: 24 -->
+- [x] QA acceptance suite `tests/integration/test_variant_overrides_acceptance.py`, driven through the real CLI (`CliRunner`, real tmp eval dirs, only `ProviderFactory` patched; external subjects as real fixture scripts and `httpx.MockTransport`). One test per brief Success Criterion, plus: string-variant backward compatibility (old fixture runs and old external scaffolds), every validation rejection reaching the CLI as exit 1 with the variant/path message and no run directory, secret redaction in `variants.json`, `config_hash` change on override change, gates and `stats.reference_variant` addressing inline ids, `--scenarios` combined with inline variants, and trials > 1 with inline variants <!-- id: 25 -->
+- [x] Live QA runbook `scripts/qa/variant_overrides_live.sh` (real provider keys from env, skipped when absent): local temperature + prompt-version variants; external script scaffold with two `env` variants; asserts exit codes and inspects `variants.json`, `run_stats.json` and the report. Run it and record the output summary in the PR <!-- id: 27 -->
+- [x] Reflect; Code Review; full suite green (unit + integration, run twice to catch flakes); ruff; mypy shows no new errors <!-- id: 26 -->
 
 ## Initiative Boundary
 

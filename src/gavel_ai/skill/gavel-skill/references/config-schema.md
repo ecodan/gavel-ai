@@ -65,7 +65,7 @@ Pydantic model: `gavel_ai.models.config.EvalConfig`
 | `description` | string | No | Human-readable description of this eval |
 | `test_subject_type` | `"local" \| "external"` | Yes | `"local"` = prompt-based; `"external"` = drives a real system under test via HTTP or subprocess. **Migration note:** `"in-situ"` is accepted as a deprecated alias — it normalizes internally to `"external"` and emits a `WARNING`-tier deprecation log; update configs still using `"in-situ"` to `"external"`. |
 | `test_subjects` | array | Yes | One or more test subjects (see below) |
-| `variants` | string[] | No | List of model keys from `agents.json._models` to test |
+| `variants` | (string \| object)[] | Yes | The arms compared in one run. A string is a `_models` key or an agent key from `agents.json` (local), or any label (external). An object is an inline variant (see below) |
 | `scenarios` | object | Yes | Scenario source config (see below) |
 | `execution` | object | No | Simple concurrency config (mutually exclusive with `async`) |
 | `async` | object | No | Advanced async config (takes precedence over `execution`) |
@@ -123,6 +123,57 @@ against every run. This is exactly what `gavel oneshot create --type external`
 scaffolds: an active `sut-script` subject with the real judges, and an inert
 `sut-http` placeholder with `judges: []`.
 
+### `variants[]` — string and inline variants
+
+A **string** variant is a `_models` key or an agent key (`_models` is checked first; an
+agent's `model_parameters` merge over its model's). For **external** subjects a string is just
+a label (`["baseline", "candidate"]`): no `agents.json` entry is needed and records carry
+`model_version: null`.
+
+An **inline** variant derives an arm from a base with a few overrides, so one run can compare
+models, parameters, prompt versions, or external-subject settings without hand-writing an
+agent per combination:
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | Yes | Unique variant id; used as `variant_id` in records and by `stats.reference_variant`, gate rules, reports, `compare`. Charset `^[A-Za-z0-9][A-Za-z0-9._:-]*$` |
+| `agent` | string | Local: one of `agent`/`model` | Base agent key (its model + its `model_parameters`) |
+| `model` | string | Local: one of `agent`/`model` | Base `_models` key |
+| `set` | object | No (default `{}`) | Dotted path → value overrides. External variants take no `agent`/`model` |
+
+Allowed `set` paths (anything else is rejected, so scenarios, judges, stats and gates can't vary):
+
+| Subject | Path | Value |
+|---|---|---|
+| local | `model` | a `_models` key |
+| local | `model_parameters.<name>` | `temperature`, `top_p`, `presence_penalty`, `frequency_penalty` (numbers), `max_tokens`, `seed` (ints), `timeout` (> 0), `stop_sequences` (list of strings) |
+| local | `prompt` | `"name"` (= `name:latest`) or `"name:version"`; must exist. Not allowed in autotune evals. The variant's records get `test_subject` = this value |
+| external http | `config.endpoint`, `config.method`, `config.trace_header`, `config.headers[.<name>]`, `config.auth[.<key>]` | as the base config |
+| external script | `config.command`, `config.timeout`, `config.request_filename`, `config.response_filename`, `config.env[.<NAME>]` | as the base config |
+
+```json
+"variants": [
+  "claude-haiku",
+  {"id": "haiku-hot", "model": "claude-haiku", "set": {"model_parameters.temperature": 0.9}},
+  {"id": "haiku-v2", "model": "claude-haiku", "set": {"prompt": "assistant:v2"}},
+  {"id": "gpt", "agent": "assistant_agent", "set": {"model": "gpt-5-mini"}}
+]
+```
+
+```json
+"variants": [
+  {"id": "whisper",  "set": {"config.env.ENGINE": "whisper"}},
+  {"id": "parakeet", "set": {"config.env.ENGINE": "parakeet", "config.timeout": 600}}
+]
+```
+
+Precedence (local): model params → base agent params → `set`. Two variants resolving to the
+same configuration are rejected (when either is inline). All problems are reported before any
+model call, naming the variant and path, e.g.
+`variants[1] "haiku-hot": set "model_parameters.temprature": not a supported model parameter (did you mean "temperature"?)`.
+Conversational evals accept string variants only. Each run records what every variant
+resolved to in `runs/<id>/.config/variants.json` (configured values; `provider_auth` omitted).
+
 #### `test_subjects[].config` for `protocol: "http"`
 
 | Field | Type | Required | Description |
@@ -137,11 +188,13 @@ scaffolds: an active `sut-script` subject with the real judges, and an inert
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `command` | string[] | Yes | Argument-list invocation (e.g. `["python", "run.py"]`) — never a shell string |
-| `args` | string[] | No | Additional arguments appended to `command` |
-| `working_dir` | string | No | Working directory for the subprocess |
-| `timeout` | number | No | Max seconds to wait for the subprocess to complete |
+| `command` | string[] | Yes | Argument-list invocation (e.g. `["python", "/abs/path/run.py"]`) — never a shell string. Put every argument here; use absolute paths (the subprocess runs in a per-request temp directory) |
+| `env` | object (string values) | No | Environment variables merged over the parent environment for each subprocess. Non-string values fail the run |
+| `timeout` | number | No | Seconds the subprocess may run (> 0, fractional allowed); default `async.task_timeout_seconds`. A timed-out request is a process failure |
 | `request_filename` / `response_filename` | string | No | Filenames (not paths) used to exchange the request/response payloads in the per-invocation temp directory |
+
+`args` and `working_dir` are **not** supported: the working directory is always the
+per-request temp directory (it holds the request/response files).
 
 ### `test_subjects[].judges[]`
 
@@ -246,7 +299,7 @@ Configured once per eval; applies to every `deepeval.geval` judge in the run.
 | `seed` | int | 0 | Base seed (results are reproducible) |
 | `alpha` | float | 0.05 | Significance level of verdicts and of `max_regression` gates |
 | `min_effect` | float | 0.0 | Smallest absolute delta that can be a verdict |
-| `reference_variant` | string | `variants[0]` | Variant the others are compared with; must be in `variants` |
+| `reference_variant` | string | `variants[0]` | Variant id the others are compared with; must be a configured variant id (string or inline `id`) |
 | `low_power_scenarios` | int | 20 | Below this many scenarios a low-power note prints |
 
 ### `gates`
@@ -268,7 +321,7 @@ Configured once per eval; applies to every `deepeval.geval` judge in the run.
 | `baseline` | string | `"milestone"` | Run id, run-directory path, `"milestone"` or `"previous"` |
 | `on_missing_baseline` | `"skip"` \| `"fail"` | `"skip"` | What regression rules do without a baseline |
 | `max_error_rate` | float | none | Per-variant ceiling on system-under-test errors (0-1) |
-| `rules[]` | object | `[]` | `judge` (id, or `"*"` with `max_regression` only), optional `variant`, and **exactly one** of `min_mean`, `max_mean`, `min_ci_low`, `min_pass_rate` (judge needs a threshold), `max_regression`. `require_significance` (default true) applies to `max_regression` |
+| `rules[]` | object | `[]` | `judge` (id, or `"*"` with `max_regression` only), optional `variant` (a variant id), and **exactly one** of `min_mean`, `max_mean`, `min_ci_low`, `min_pass_rate` (judge needs a threshold), `max_regression`. `require_significance` (default true) applies to `max_regression` |
 
 `max_regression` compares with the baseline using the unadjusted p-value. Rules fail closed when statistics are missing. `ValidatorStep` rejects unknown judges/variants and malformed rules (`gates.rules[0].judge: unknown judge 'x'`) before any model call. CLI: `--fail-under JUDGE=VALUE` adds a `min_mean` rule; `--no-gates` disables gates. Full guide: `docs/guides/gating-in-ci.md`.
 
@@ -324,7 +377,7 @@ No strict top-level Pydantic model. Validated ad-hoc.
 
 ### `_models` section
 
-Each key under `_models` is a **model ID** referenced by `eval_config.json "variants"` and by agent entries.
+Each key under `_models` is a **model ID** referenced by `eval_config.json "variants"` (string variants, or an inline variant's `model` / `set.model`), by agent entries and by judges.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -405,7 +458,9 @@ autotune skill section (§13, Stage 6) for the promotion steps.
 ## Key Cross-File Relationships
 
 ```
-eval_config.json variants[]          →  agents.json _models keys
+eval_config.json variants[] (local)  →  agents.json _models keys or agent keys
+                                        (inline: agent / model / set.model)
+eval_config.json variants[] (external) →  labels; no agents.json entry needed
 eval_config.json test_subjects[].prompt_name  →  prompts/{name}.toml
 eval_config.json judges[].config.model        →  agents.json _models keys
 agents.json agent.model_id           →  agents.json _models keys
@@ -418,7 +473,8 @@ agents.json agent.model_id           →  agents.json _models keys
 | Mistake | Fix |
 |---|---|
 | `eval_config.json` references a model key not in `agents.json._models` | Add the model entry to `_models` |
-| `variants` list contains a key not in `_models` | Match variant names exactly to `_models` keys |
+| A local string variant is neither a `_models` key nor an agent key | Match the name exactly to a `_models` or agent key, or use an inline variant `{"id": ..., "model": ...}` |
+| Writing one agent per model × temperature × prompt combination | Use inline variants with `set` overrides instead |
 | Prompt version gap (e.g., v1, v3) | Rename to sequential versions |
 | `{{ENV_VAR}}` in api_key not resolving for main LLM calls | Export the env var or hardcode the key (dev only) |
 | `execution` and `async` both set | Remove `execution`; `async` takes precedence |

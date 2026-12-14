@@ -78,9 +78,9 @@ as `request.json` in the subprocess temp directory).
 | `scenario_id` | `string` | yes | Scenario identifier from `scenarios.json` |
 | `scenario_input` | `string \| object` | yes | Raw scenario input — may be a plain string or a structured JSON object, matching the scenario's `input` field |
 | `rendered_prompt` | `string` | yes | Fully rendered prompt text ready for the SUT to consume (max 32 KB — see Truncation Limits) |
-| `custom_config` | `object` | no (default `{}`) | Pass-through of `TestSubject.config` for SUT-specific settings (e.g. model name, temperature, endpoint-level flags) |
+| `custom_config` | `object` | no (default `{}`) | Pass-through of the variant's resolved `test_subjects[0].config` (the base config with the variant's `set` overrides applied; for a string variant, the base config unchanged) for SUT-specific settings (e.g. model name, temperature, endpoint-level flags) |
 | `trace_id` | `string \| null` | no (default `null`) | Run-level trace identifier — correlates with `telemetry.jsonl` spans for the same run |
-| `metadata` | `object` | no (default `{}`) | Additional per-invocation metadata (e.g. variant_id, run_id) |
+| `metadata` | `object` | no (default `{}`) | Additional per-invocation metadata. Gavel always stamps `variant_id` (the configured variant id), overriding any `variant_id` in the scenario's own metadata |
 
 ### Example
 
@@ -277,6 +277,60 @@ Same as task response transport notes.
 
 ---
 
+## 5. Subject Configuration and Variants
+
+`test_subjects[0].config` holds the transport settings. Gavel builds each request from the
+**variant's** resolved config: an inline variant's `set` overrides (`config.<key>`, or
+`config.<key>.<subkey>` for map-valued keys) are applied to a copy of the base config, so one
+run can compare endpoints, commands or engines with no dispatch code in the subject. Only the
+keys below can be overridden; a key of the other transport is rejected before any call. See
+[schema-configs.md](schema-configs.md#inline-variants).
+
+| Protocol | Key | Type | Default | Description |
+|----------|-----|------|---------|-------------|
+| `http` | `endpoint` | `string` | required | URL the task request is POSTed to |
+| | `method` | `string` | `"POST"` | `GET`, `POST`, `PUT`, `DELETE` or `PATCH` |
+| | `headers` | `object` (string values) | `{}` | Request headers, sent as configured (map-valued: `config.headers.<name>`) |
+| | `auth` | `object` | none | `{"bearer_token": ...}`, `{"api_key": ...}` or `{"username": ..., "password": ...}` (map-valued) |
+| | `trace_header` | `string` | `"X-Gavel-Trace-Id"` | Header that carries the run's `trace_id` |
+| `script` | `command` | `string[]` | required | Program and arguments. Put every argument in this list; use an absolute path (the subprocess runs in a temp directory) |
+| | `env` | `object` (string values) | `{}` | Environment variables merged **over** the parent environment for each subprocess (map-valued: `config.env.<NAME>`). The parent `os.environ` is never modified |
+| | `timeout` | `number` (seconds, > 0) | `async.task_timeout_seconds` | Per-request time limit; fractional values are allowed. A timed-out subprocess is killed and recorded as a process failure (`Process timed out after <n>s`) |
+| | `request_filename` | `string` | `"request.json"` | File gavel writes the task request to |
+| | `response_filename` | `string` | `"response.json"` | File gavel reads the response from |
+
+**Script working directory.** Each request runs with a fresh temporary directory as its
+working directory: that directory is the request/response file contract. `args` and
+`working_dir` are not supported keys — put arguments in `command`.
+
+**Validation.** A script `env` that is not a map of strings, or a `timeout` that is not a
+positive number, fails the run with a `ConfigError` naming the key, for the base config and for
+variants alike. Variant overrides are checked before any call (`ValidatorStep`).
+
+**Secrets.** `headers`, `auth` and `env` values are sent as configured (there is no `{{ENV}}`
+expansion here), recorded as configured in `.config/eval_config.json` and
+`.config/variants.json`, and masked as `***` in the run log's per-variant line. Prefer having
+the subject read its credentials from the environment it inherits rather than putting them in
+the config.
+
+**Example — two engines in one run:**
+
+```json
+"test_subject_type": "external",
+"test_subjects": [{"system_id": "asr", "protocol": "script",
+                   "config": {"command": ["python", "/abs/path/scripts/asr.py"]},
+                   "judges": [{"name": "wer", "type": "text_similarity"}]}],
+"variants": [
+  {"id": "whisper",  "set": {"config.env.ENGINE": "whisper"}},
+  {"id": "parakeet", "set": {"config.env.ENGINE": "parakeet", "config.timeout": 600}}
+]
+```
+
+External variants are **labels**: a string variant needs no `_models` or agent entry, and
+records carry `model_version: null`.
+
+---
+
 ## Cross-References
 
 - **Configuration:** How to configure `test_subject_type: "external"` with `protocol: "http"`
@@ -296,6 +350,10 @@ evaluation with **both** transport variants, so you can pick whichever fits your
   shows wrapping a remote API call from inside the script.
 - `scripts/sut_http_scaffold.py` — subclasses `RemoteSystemUnderTest`, scaffolded as an
   inert alternate (`system_id: "sut-http"`, `protocol: "http"`).
+
+The scaffold's `variants` is the plain label `["baseline"]`, and its `agents.json` holds only
+the `_models` the judges use: external variants need no model or agent entry. Add inline
+variants (section 5) to compare configurations of the subject in one run.
 
 To switch the active variant, reorder `test_subjects` in the generated `eval_config.json`
 **and** move the `judges` list to the new `test_subjects[0]` entry — see the note on judge

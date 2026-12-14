@@ -208,6 +208,9 @@ happens to be a `_models` or agent key. Inline external variants may not set `ag
 **Rationale:** The model lookup for external subjects was accidental (brief problem 4); a
 variant names an arm of the system under test, not an LLM.
 
+**As built (P3):** the external scaffold writes `variants: ["baseline"]`, and its
+`agents.json` holds only `_models` (the judges' models); no agent entry is needed to execute.
+
 **Affects:** `core/variants.py`, `scenario_processor.py`, `cli/scaffolding.py`.
 
 ---
