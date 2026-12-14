@@ -1,5 +1,4 @@
 import json
-import os
 import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -76,7 +75,11 @@ def test_oneshot_full_lifecycle(monkeypatch, tmp_path, mock_llm, capsys):
         with open(eval_dir / "config" / "eval_config.json", "w") as f:
             json.dump(config, f)
 
-        os.environ["OPENAI_API_KEY"] = "fake"
+        # The LLM call is mocked, but agent creation still resolves the scaffold's
+        # {{ANTHROPIC_API_KEY}} / {{OPENAI_API_KEY}} placeholders. Fake both via monkeypatch
+        # so the test passes without real keys and leaks nothing into later tests.
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
+        monkeypatch.setenv("OPENAI_API_KEY", "fake")
 
         # Phase 2: Execute Run
         result = runner.invoke(app, ["run", "--eval", "integration_eval"])

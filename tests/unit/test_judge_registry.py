@@ -20,6 +20,14 @@ from gavel_ai.judges.base import Judge
 
 
 @pytest.fixture(autouse=True)
+def fake_openai_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """DeepEval builds an OpenAI client when a metric is created, even though every
+    model call here is mocked. A fake key keeps these tests independent of the
+    developer's environment and of other tests' leftovers."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-fake")
+
+
+@pytest.fixture(autouse=True)
 def _restore_registry():
     """These tests clear the registry; put every registration back afterwards."""
     snapshot = dict(JudgeRegistry._registry)
