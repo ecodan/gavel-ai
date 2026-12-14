@@ -422,6 +422,18 @@ a raw stack trace).
 
 **`gavel oneshot create --type`**
 
-The `--type` flag currently documents `local` and `in-situ`. `in-situ` is a
+`--type external` scaffolds a script subject (active, `test_subjects[0]`) and an
+inert http alternate, with `variants: ["baseline"]` — external variants are labels,
+so the scaffold's `agents.json` only holds the judges' `_models`. `in-situ` is a
 deprecated alias for `external` — configs using `test_subject_type: "in-situ"`
 are accepted but emit a deprecation warning; update to `"external"`.
+
+**Variants (string or inline)**
+
+Inline variants (`{"id", "agent"|"model", "set"}`; see `references/config-schema.md`
+→ `variants[]`) add no CLI flags either: `run`, `judge`, `report`, `compare`,
+`analyze`, gates and `--fail-under` work the same and name variants by id. An
+invalid override exits 1 before any model or subject call, with the variant and
+path in the error panel. `run.log` lists each variant at the start of processing
+(`variant haiku-hot: model claude-haiku + model_parameters.temperature=0.9`;
+`headers`/`auth`/`env` values shown as `***`).

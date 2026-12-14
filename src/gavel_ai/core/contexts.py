@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, cast
 
 from gavel_ai.core.adapters.backends import LocalStorageBackend
 from gavel_ai.core.adapters.data_sources import (
@@ -27,6 +27,12 @@ from gavel_ai.core.adapters.data_sources import (
 )
 from gavel_ai.core.exceptions import ConfigError, ResourceNotFoundError
 from gavel_ai.core.scenario_filter import SelectedScenarioSource
+from gavel_ai.core.variants import (
+    VARIANTS_SNAPSHOT_FILE,
+    VariantConfigError,
+    build_variants_snapshot,
+    resolve_variants,
+)
 from gavel_ai.models import ConversationResult, EvalConfig, OutputRecord, Scenario
 from gavel_ai.models.runtime import JudgedRecord
 
@@ -449,6 +455,7 @@ class LocalRunContext(RunContext):
         ├── .config/                    # Config snapshot for reproducibility
         │   ├── eval_config.json
         │   ├── agents.json
+        │   ├── variants.json           # Resolved variants (when they resolve)
         │   └── scenarios.json
         ├── results_raw.jsonl           # OutputRecord records
         ├── results_judged.jsonl        # JudgedRecord records
@@ -616,6 +623,11 @@ class LocalRunContext(RunContext):
         )
         agents_snapshot.write(agents_content)
 
+        # Resolved variants (configured values; provider_auth omitted), covered by config_hash
+        self._snapshot_variants(
+            cast(EvalConfig, eval_config_content), agents_content, config_snapshot_dir
+        )
+
         # Copy scenarios
         scenarios_content = self._eval_ctx.scenarios.read()
         scenarios_snapshot = RecordDataSource(
@@ -647,6 +659,33 @@ class LocalRunContext(RunContext):
         metadata_path = self.run_dir / ".config" / "snapshot_metadata.json"
         metadata_path.parent.mkdir(parents=True, exist_ok=True)
         metadata_path.write_text(_json.dumps(metadata, indent=2), encoding="utf-8")
+
+    def _snapshot_variants(
+        self, eval_config: EvalConfig, agents: Dict[str, Any], config_snapshot_dir: str
+    ) -> None:
+        """Write ``.config/variants.json`` from the resolver's output.
+
+        Skipped (with a log line) when the variants do not resolve: ``ValidatorStep``
+        reports those problems and fails the run before anything executes.
+        """
+
+        def prompt_exists(prompt_ref: str) -> bool:
+            try:
+                self._eval_ctx.get_prompt(prompt_ref)
+            except Exception:  # noqa: BLE001 - any lookup failure means "not found"
+                return False
+            return True
+
+        try:
+            resolved = resolve_variants(eval_config, agents, prompt_exists)
+        except VariantConfigError as e:
+            self._run_logger.warning(
+                f"{VARIANTS_SNAPSHOT_FILE} not written: variants do not resolve ({e})"
+            )
+            return
+        StructDataSource(self._storage, f"{config_snapshot_dir}/{VARIANTS_SNAPSHOT_FILE}").write(
+            build_variants_snapshot(resolved)
+        )
 
     def mark_step_complete(self, phase: "StepPhase") -> None:
         """

@@ -25,6 +25,7 @@ from gavel_ai.core.run_stats import (
     finalize_comparisons,
 )
 from gavel_ai.core.score_table import PopulationSample, ScoreTable, load_score_table
+from gavel_ai.core.variants import variant_ids_from_snapshot
 from gavel_ai.models.config import StatsConfig
 from gavel_ai.reporters.oneshot_reporter import VERDICT_CHIPS
 from gavel_ai.storage.utils import atomic_write_text
@@ -74,18 +75,6 @@ def _judges_of(table: ScoreTable) -> List[str]:
 
 def _scenarios_of(table: ScoreTable) -> Set[str]:
     return {r.scenario_id for r in table.rows} | {p.scenario_id for p in table.population}
-
-
-def _snapshot_variants(run_dir: Path) -> List[str]:
-    snapshot = run_dir / ".config" / "eval_config.json"
-    if snapshot.exists():
-        try:
-            variants: Any = json.loads(snapshot.read_text(encoding="utf-8")).get("variants")
-        except (OSError, ValueError):
-            return []
-        if isinstance(variants, list):
-            return [str(v) for v in variants]
-    return []
 
 
 def _model_versions(run_dir: Path) -> Dict[str, str]:
@@ -215,7 +204,7 @@ def compare_runs(  # noqa: C901
 
     # Variants: exact key matches first, then the legacy model-version mapping (ADR-2).
     cand_order: List[str] = _variants_of(cand_table)
-    snapshot_order: List[str] = [v for v in _snapshot_variants(candidate_dir) if v in cand_order]
+    snapshot_order: List[str] = [v for v in variant_ids_from_snapshot(candidate_dir) if v in cand_order]
     cand_variants: List[str] = snapshot_order + [v for v in cand_order if v not in snapshot_order]
     base_variants: List[str] = _variants_of(base_table)
     base_only = [v for v in base_variants if v not in cand_variants]

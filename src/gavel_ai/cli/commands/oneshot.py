@@ -130,7 +130,7 @@ def _print_stats(
             run_dir,
             eval_config.stats,
             write=False,
-            variants=list(eval_config.variants),
+            variants=eval_config.variant_ids(),
             fallback_eval_config=eval_config,
             log=app_logger,
         )
@@ -574,7 +574,7 @@ def _evaluate_compare_gates(
             candidate_dir,
             eval_config.stats,
             write=False,
-            variants=list(eval_config.variants),
+            variants=eval_config.variant_ids(),
             fallback_eval_config=eval_config,
             log=log,
         )

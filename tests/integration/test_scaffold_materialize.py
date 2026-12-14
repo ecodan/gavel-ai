@@ -136,3 +136,35 @@ def test_external_eval_creates_scenarios(eval_root: Path) -> None:
         scenarios = json.load(f)
 
     assert len(scenarios) > 0, "scenarios.json should contain at least one scenario"
+
+
+@pytest.mark.integration
+def test_external_eval_scaffolds_a_label_variant(eval_root: Path) -> None:
+    """FR-7: the external scaffold's variant is a plain label, not a model or agent key."""
+    eval_name = "test_ext_label_variant"
+    generate_all_templates(eval_root, eval_name, eval_type="external")
+
+    config_dir: Path = eval_root / eval_name / "config"
+    config: dict = json.loads((config_dir / "eval_config.json").read_text())
+    agents: dict = json.loads((config_dir / "agents.json").read_text())
+
+    assert config["variants"] == ["baseline"]
+    # agents.json keeps only the _models the judges use; no agent entry names the variant.
+    assert set(agents) == {"_models"}
+    assert "baseline" not in agents["_models"]
+    judge_model: str = config["test_subjects"][0]["judges"][0]["config"]["model"]
+    assert judge_model in agents["_models"]
+
+
+@pytest.mark.integration
+def test_local_eval_still_scaffolds_agent_variant(eval_root: Path) -> None:
+    """Local scaffolds are unchanged: the variant is an agents.json agent key."""
+    eval_name = "test_local_agent_variant"
+    generate_all_templates(eval_root, eval_name, eval_type="local")
+
+    config_dir: Path = eval_root / eval_name / "config"
+    config: dict = json.loads((config_dir / "eval_config.json").read_text())
+    agents: dict = json.loads((config_dir / "agents.json").read_text())
+
+    assert config["variants"] == ["claude_haiku"]
+    assert "claude_haiku" in agents

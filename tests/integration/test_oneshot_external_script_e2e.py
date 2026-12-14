@@ -130,3 +130,40 @@ def test_invalid_scenarios_filter_is_usage_error(monkeypatch, tmp_path, dummy_ju
 
     assert result.exit_code == 2
     assert not (eval_dir / "runs").exists() or not any((eval_dir / "runs").iterdir())
+
+
+def test_external_scaffold_label_variant_needs_no_agents(monkeypatch, tmp_path, dummy_judge, capsys):
+    """FR-7 / ADR-3: the scaffold's label variant runs with an empty agents.json.
+
+    With a model-free judge nothing needs ``_models``, so an ``agents.json`` of ``{}``
+    still runs, and every record carries ``variant_id: "baseline"`` and
+    ``model_version: null``.
+    """
+    eval_root = tmp_path / ".gavel" / "evaluations"
+    eval_root.mkdir(parents=True)
+    monkeypatch.setattr("gavel_ai.cli.commands.oneshot.resolve_eval_root", lambda _: eval_root)
+
+    with capsys.disabled():
+        result = runner.invoke(app, ["create", "--eval", "ext_label", "--type", "external"])
+        assert result.exit_code == 0, result.stdout
+        eval_dir: Path = eval_root / "ext_label"
+        config_path: Path = eval_dir / "config" / "eval_config.json"
+        config: dict = json.loads(config_path.read_text())
+        assert config["variants"] == ["baseline"]
+        config["test_subjects"][0]["judges"] = [{"name": "dummy_pass", "type": "dummy_pass"}]
+        config_path.write_text(json.dumps(config))
+        (eval_dir / "config" / "agents.json").write_text("{}")
+
+        result = runner.invoke(app, ["run", "--eval", "ext_label"])
+        assert result.exit_code == 0, (result.stdout, result.exception)
+
+    (run_dir,) = list((eval_dir / "runs").iterdir())
+    records: list = [
+        json.loads(line) for line in (run_dir / "results_raw.jsonl").read_text().splitlines()
+    ]
+    assert len(records) == 2
+    for record in records:
+        assert record["variant_id"] == "baseline"
+        assert record["model_version"] is None
+        assert record["test_subject"] == "sut-script"
+        assert not record.get("error")

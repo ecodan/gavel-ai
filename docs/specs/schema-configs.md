@@ -19,7 +19,7 @@ Root evaluation configuration. Located at `config/eval_config.json` within the e
 | `description` | `string \| null` | `null` | Human-readable description |
 | `test_subject_type` | `"local" \| "in-situ" \| "external"` | required | Whether the subject is a local prompt, remote endpoint, or an external (closed-box) system under test invoked via HTTP or subprocess — see [schema-external-runner.md](schema-external-runner.md) |
 | `test_subjects` | `TestSubject[]` | required | One or more test subjects (see below) |
-| `variants` | `string[]` | required | Agent/model variant IDs from `agents.json` |
+| `variants` | `(string \| VariantSpec)[]` | required | The arms compared in one run. A string is a `_models` or agent key from `agents.json` (local subjects) or a plain label (external subjects); an object is an inline variant — see [Inline variants](#inline-variants) |
 | `scenarios` | `ScenariosConfig` | required | Scenario data source configuration |
 | `execution` | `ExecutionConfig \| null` | `null` | Concurrency settings |
 | `async` | `AsyncConfig \| null` | `null` | Async worker pool settings |
@@ -38,7 +38,7 @@ Unknown top-level keys are ignored with a WARNING that suggests the closest know
 | `judges` | `JudgeConfig[]` | required | Judges applied to this subject's outputs |
 | `system_id` | `string \| null` | `null` | System identifier (in-situ or external subjects) |
 | `protocol` | `"http" \| "script" \| null` | `null` | External transport protocol (`test_subject_type: "external"` only) |
-| `config` | `object \| null` | `null` | Transport-specific config — `endpoint`/`method`/`headers`/`auth` for `protocol: "http"`; `command`/`request_filename`/`response_filename` for `protocol: "script"` |
+| `config` | `object \| null` | `null` | Transport-specific config — `endpoint`/`method`/`headers`/`auth`/`trace_header` for `protocol: "http"`; `command`/`env`/`timeout`/`request_filename`/`response_filename` for `protocol: "script"` (see [schema-external-runner.md](schema-external-runner.md#5-subject-configuration-and-variants)) |
 
 **Note on multiple `test_subjects` entries**: only `test_subjects[0]` is used for SUT
 execution (`ScenarioProcessorStep` reads index 0 exclusively) — additional entries are
@@ -50,6 +50,79 @@ switching the active subject, move both its position and its `judges` list. This
 exactly the pattern `gavel oneshot create --type external` scaffolds: a script-protocol
 subject at index 0 with the real judges, and an http-protocol placeholder at index 1
 with `judges: []`.
+
+### Inline variants
+
+A `variants` entry is either a string or an inline object that derives a variant from a base
+by overriding a few settings, so models, parameters, prompt versions or external-subject
+settings can be compared in one run without writing an agent per combination.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `id` | `string` | required | The variant id: records' `variant_id`, and how `stats.reference_variant`, gate rules, reports and `compare` name the variant. Unique across all variants. Must match `^[A-Za-z0-9][A-Za-z0-9._:-]*$` |
+| `agent` | `string` | none | Local subjects: base agent key in `agents.json` (its model plus its `model_parameters`) |
+| `model` | `string` | none | Local subjects: base `_models` key |
+| `set` | `object` | `{}` | Dotted path → value overrides, applied to the base. Empty means the base unchanged |
+
+Unknown keys on the object are rejected. For local subjects exactly one of `agent` / `model`
+is required; for external subjects neither is allowed (the base is `test_subjects[0].config`).
+A string variant's id is the string itself and it resolves exactly as before: `_models`
+first, then agents, with the agent's `model_parameters` merged over the model's.
+
+**What `set` can change.** Paths are interpreted against a small per-variant view, never the
+whole config, so scenarios, judges, stats, gates and run settings cannot be varied:
+
+| Subject | Path | Value |
+|---------|------|-------|
+| local | `model` | A `_models` key (replaces the base model) |
+| local | `model_parameters.<name>` | One parameter gavel passes to models: `temperature`, `top_p`, `presence_penalty`, `frequency_penalty` (numbers), `max_tokens`, `seed` (integers), `timeout` (positive number), `stop_sequences` (list of strings) |
+| local | `prompt` | `"name"` (meaning `name:latest`) or `"name:version"`; must exist in `config/prompts/` |
+| external | `config.<key>` | A key the transport reads — http: `endpoint`, `method`, `headers`, `auth`, `trace_header`; script: `command`, `env`, `timeout`, `request_filename`, `response_filename` |
+| external | `config.<key>.<subkey>` | One entry of a map-valued key (`headers`, `auth`, `env`); `config.<key>` replaces the whole map |
+
+Precedence for local variants: the model's `model_parameters`, then the base agent's, then
+`set`. The prompt is rendered per variant from its own prompt ref (once per distinct ref); an
+inline `prompt` override labels that variant's records (`test_subject`) with the configured
+value. The overridden values must pass the same checks as the base config (`command` a
+non-empty list, `timeout` a positive number, `env`/`headers` maps of strings, ...).
+
+```json
+"variants": [
+  "claude-haiku",
+  {"id": "haiku-hot", "model": "claude-haiku", "set": {"model_parameters.temperature": 0.9}},
+  {"id": "sonnet", "agent": "assistant_agent", "set": {"model": "claude-sonnet"}},
+  {"id": "haiku-v2-prompt", "model": "claude-haiku", "set": {"prompt": "assistant:v2"}}
+]
+```
+
+For an external example (two engines selected through `config.env`), see
+[schema-external-runner.md](schema-external-runner.md#5-subject-configuration-and-variants).
+External string variants are labels (`["baseline", "candidate"]`) and need no `agents.json`
+entry; their records carry `model_version: null`.
+
+**Workflows.** Autotune rejects a `prompt` override (autotune sets the prompt each
+iteration); model and parameter overrides work. The conversational workflow accepts only
+string variants.
+
+**Validation** (`ValidatorStep`, before any model or subject call). Every problem is reported
+together, each naming the variant index, id and path; values set under `headers`, `auth` and
+`env` are never echoed:
+
+```
+variants[1] "haiku-hot": set "model_parameters.temprature": not a supported model parameter (did you mean "temperature"?)
+variants[2] "x": set "config.endpoint": not a script setting (endpoint is an http setting)
+variants[1] "x": "agent" and "model" are mutually exclusive
+variants[1] "x": agent "ghost" not found in agents.json
+variants[1] "v2": set "prompt": prompt "assistant:v9" not found
+variants[0] "a" and variants[3] "d" resolve to the same configuration
+```
+
+Two variants that resolve to the same effective configuration are rejected when at least one
+of them is inline (two string labels on one external subject stay valid: they differ by the
+stamped `metadata.variant_id`). The run log lists each variant at the start of processing
+(`variant haiku-hot: model claude-haiku + model_parameters.temperature=0.9`), and
+`.config/variants.json` records what each variant resolved to — see
+[schema-outputs.md](schema-outputs.md).
 
 ### ScenariosConfig
 
@@ -80,7 +153,7 @@ When `trials > 1` and a variant's merged `model_parameters` contain `seed`, vali
 
 These fail the run with a `ConfigError` before any model call:
 
-- `variants` must not list the same entry twice (variant keys identify records).
+- `variants` must not list the same id twice (variant ids identify records), and every variant must resolve — see [Inline variants](#inline-variants).
 - Judge ids must be unique across every `test_subjects[].judges[]` entry. A judge's id is its `name`; for an external judge (`protocol` set) it is `system_id` or, if absent, `name`.
 
 ### StatsConfig
@@ -96,7 +169,7 @@ Settings for `run_stats.json`, the report's `mean [CI] · n` cells and the varia
 | `seed` | `integer` | `0` | Base seed; every cell derives its own stream, so results do not depend on computation order |
 | `alpha` | `float` | `0.05` | Significance level of verdicts, in (0, 0.5) |
 | `min_effect` | `float` | `0.0` | Smallest absolute delta that can be called `improved` / `regressed` |
-| `reference_variant` | `string \| null` | `variants[0]` | Variant every other variant is compared with. Must be one of `variants` (validation fails otherwise) |
+| `reference_variant` | `string \| null` | `variants[0]` | Variant id every other variant is compared with. Must be one of the configured variant ids, string or inline (validation fails otherwise) |
 | `low_power_scenarios` | `integer` | `20` | Below this many scenarios, `run` and `analyze` print a low-power note |
 
 ```json
@@ -123,7 +196,7 @@ Each rule sets **exactly one** condition. `variant` limits a rule to one variant
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `judge` | `string` | required | Judge id (`name`; `system_id` for external judges). `"*"` (every judge) is allowed only with `max_regression` |
-| `variant` | `string \| null` | `null` | Variant key; must be one of `variants` |
+| `variant` | `string \| null` | `null` | Variant id (a string variant, or an inline variant's `id`); must be one of `variants` |
 | `min_mean` | `float` | | Fail when the mean score is below this |
 | `max_mean` | `float` | | Fail when the mean score is above this |
 | `min_ci_low` | `float` | | Fail when the lower bound of the confidence interval is below this (fails closed with fewer than 2 scenarios) |

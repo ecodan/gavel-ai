@@ -8,6 +8,15 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
+# A complete _models entry: variants are resolved to a ModelDefinition at validation time.
+BASE_MODEL: dict = {
+    "model_provider": "openai",
+    "model_family": "gpt",
+    "model_version": "gpt-4",
+    "model_parameters": {},
+    "provider_auth": {},
+}
+
 
 def write_eval_files(
     tmp_path: Path,
@@ -29,7 +38,7 @@ def write_eval_files(
     if variants is None:
         variants = ["base-model"]
     if models is None:
-        models = {"base-model": {"model_version": "gpt-4", "model_family": "gpt"}}
+        models = {"base-model": BASE_MODEL}
     if judges is None:
         judges = []
     if scenarios is None:
@@ -97,7 +106,7 @@ class TestValidatorExpanded:
         eval_root = write_eval_files(
             tmp_path,
             variants=["base-model"],
-            models={"base-model": {"model_version": "gpt-4", "model_family": "gpt"}},
+            models={"base-model": BASE_MODEL},
         )
         ctx = make_real_context(eval_root)
         step = ValidatorStep(logger)
@@ -112,7 +121,7 @@ class TestValidatorExpanded:
         eval_root = write_eval_files(
             tmp_path,
             variants=["my-agent"],
-            models={"base-model": {"model_version": "gpt-4", "model_family": "gpt"}},
+            models={"base-model": BASE_MODEL},
             agents_extra={"my-agent": {"model_id": "base-model", "prompt": "assistant:v1"}},
             prompt_name="assistant",
             write_prompt=True,
@@ -131,7 +140,7 @@ class TestValidatorExpanded:
         eval_root = write_eval_files(
             tmp_path,
             variants=["unknown-variant"],
-            models={"base-model": {"model_version": "gpt-4", "model_family": "gpt"}},
+            models={"base-model": BASE_MODEL},
         )
         ctx = make_real_context(eval_root)
         step = ValidatorStep(logger)
@@ -147,7 +156,7 @@ class TestValidatorExpanded:
         eval_root = write_eval_files(
             tmp_path,
             variants=["base-model"],
-            models={"base-model": {"model_version": "gpt-4", "model_family": "gpt"}},
+            models={"base-model": BASE_MODEL},
             prompt_name="missing-prompt",
             write_prompt=False,
         )

@@ -1,6 +1,46 @@
 # Release Notes
 
-## Unreleased
+## 0.5.0
+
+Inline variant overrides (compare models, parameters, prompt versions or external-subject settings in one run) and fixes from early external-subject users.
+
+**New: inline variants.** A `variants` entry can now be an object that derives an arm from a base with a few overrides, so one run (one scenario snapshot, one set of judges, paired statistics) can compare models, parameters, prompt versions or external-subject settings without an `agents.json` agent per combination. String variants work exactly as before.
+
+```json
+"variants": [
+  "claude-haiku",
+  {"id": "haiku-hot", "model": "claude-haiku", "set": {"model_parameters.temperature": 0.9}},
+  {"id": "haiku-v2", "model": "claude-haiku", "set": {"prompt": "assistant:v2"}},
+  {"id": "sonnet", "agent": "assistant_agent", "set": {"model": "claude-sonnet"}}
+]
+```
+
+```json
+"test_subject_type": "external",
+"variants": [
+  {"id": "whisper",  "set": {"config.env.ENGINE": "whisper"}},
+  {"id": "parakeet", "set": {"config.env.ENGINE": "parakeet", "config.timeout": 600}}
+]
+```
+
+- `id` is the record `variant_id` and how `stats.reference_variant`, gate rules, reports and `compare` name the variant. Local variants take a base `agent` or `model`; external variants take neither (the base is `test_subjects[0].config`).
+- `set` paths are closed per subject: local `model`, `model_parameters.<name>` (the parameters gavel passes to models), `prompt` (`name` or `name:version`); external `config.<key>` / `config.<key>.<subkey>` for the keys the transport reads (http `endpoint`, `method`, `headers`, `auth`, `trace_header`; script `command`, `env`, `timeout`, `request_filename`, `response_filename`). Scenarios, judges, stats, gates and run settings cannot vary.
+- Every problem (unknown path, unsupported parameter, wrong-transport key, unknown base, `agent` with `model`, bad value, missing prompt version, two variants resolving to the same configuration) is reported before any model or subject call, naming the variant and path: `variants[1] "haiku-hot": set "model_parameters.temprature": not a supported model parameter (did you mean "temperature"?)`.
+- The prompt is rendered per variant (once per distinct prompt version); external requests are built per variant, with `custom_config` = the variant's resolved config.
+- Each run records what every variant resolved to in `.config/variants.json` (configured values: secrets stay `{{PLACEHOLDERS}}`, `provider_auth` is omitted). `run.log` lists each variant at the start, masking `headers`/`auth`/`env` values.
+- Autotune rejects a `prompt` override; the conversational workflow accepts string variants only.
+- `gavel oneshot create --type external` now scaffolds `variants: ["baseline"]` and an `agents.json` with only the judges' models.
+
+Docs: [schema-configs.md](docs/specs/schema-configs.md#inline-variants), [schema-outputs.md](docs/specs/schema-outputs.md) (`variants.json`), [schema-external-runner.md](docs/specs/schema-external-runner.md) (subject config keys).
+
+**Behaviour changes:**
+
+- **External variants are labels.** An external eval's variants no longer need a `_models` or agent entry, and external records carry `model_version: null` (it used to be the model of whatever entry the variant named, which meant nothing). An external string variant that happens to be an agent key is labelled with the subject's `system_id`, like any other.
+- **Script `config.env` and `config.timeout` take effect**, in base configs and variants alike. They were documented but ignored. `env` is merged over the parent environment; `timeout` (seconds, fractional allowed) replaces `async.task_timeout_seconds` for that subject. An `env` with non-string values or a non-positive `timeout` now fails the run with a `ConfigError`. `args` and `working_dir` were never supported and are no longer documented: put arguments in `command`; the working directory is always the per-request temp directory.
+- **An inline `prompt` override labels its records** (`test_subject`) with the configured prompt ref (`assistant:v2`).
+- **`model_parameters` override values are type-checked** (`temperature` a number, `max_tokens` an integer, ...) instead of failing at the provider.
+- **`config_hash` covers `.config/variants.json`.** Every new run's manifest hash therefore differs from pre-upgrade runs of the same config. Informational only: `compare` relies on each judge's `config_hash`.
+- **An incomplete `_models` entry fails validation** up front (it used to crash mid-run), and variant problems are reported before prompt-template problems.
 
 **Fixes (from early external-subject users):**
 

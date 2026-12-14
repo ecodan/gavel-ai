@@ -175,6 +175,27 @@
       "summary": "Trustworthy scores: trials, bootstrap CIs, paired tests, scorer library + plugins, ML metrics, compare, CI gates (exit 3)",
       "decisions": "",
       "modules": []
+    },
+    {
+      "timestamp": "2026-12-13T23:13:40.604920+00:00",
+      "branch": "feat/variant-resolver",
+      "summary": "P1: VariantSpec + core/variants.py resolver (closed per-variant views), validator via resolver, id-based readers, variants.json snapshot in config_hash, string-variant regression test",
+      "decisions": "",
+      "modules": []
+    },
+    {
+      "timestamp": "2026-12-13T23:34:05.956821+00:00",
+      "branch": "feat/variant-execution",
+      "summary": "P2: ScenarioProcessorStep runs resolved variants (per-variant prompt render, per-variant external inputs/custom_config, model_version null for external), script env merge + config.timeout, model_parameters type checks, inline prompt label, conversational guard",
+      "decisions": "",
+      "modules": []
+    },
+    {
+      "timestamp": "2026-12-14T00:06:05.584716+00:00",
+      "branch": "feat/variant-scaffolds-docs",
+      "summary": "P3: external scaffolds use label variants; schema/skill/CLAUDE/README docs and release notes for inline variants; 42-test CLI acceptance suite mapped to success criteria; live QA runbook (passed)",
+      "decisions": "",
+      "modules": []
     }
   ]
 }

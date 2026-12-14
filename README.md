@@ -9,6 +9,7 @@ Open-source, provider-agnostic AI evaluation framework for testing LLM applicati
 - **Built-in Judges:** 11 DeepEval judge types (GEval, toxicity, conversational, faithfulness, and more) + deterministic GT-comparison metrics
 - **Scorers & Plugins:** Model-free scorers (`exact_match`, `contains`, `regex`, `json_schema`, `text_similarity`, ...) and your own judges via `type: "python"` or an entry point
 - **Trustworthy Scores:** Confidence intervals, multi-trial runs, paired variant comparison, and full classifier/regression metrics (precision, recall, ROC AUC, confusion matrix, RMSE, ...)
+- **Inline Variants:** Compare models, parameters, prompt versions or external-system settings (endpoint, command, `env`) in one run with `{"id": ..., "set": {...}}` overrides, validated before any call ([schema](docs/specs/schema-configs.md#inline-variants))
 - **Compare & Gate in CI:** `gavel oneshot compare` against a milestone or a committed baseline run; `gates` fail the run with exit code 3 on a significant regression ([guide](docs/guides/gating-in-ci.md))
 - **Local First:** All data stays on your machine
 - **OpenTelemetry:** Native observability instrumentation
