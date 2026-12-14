@@ -325,6 +325,8 @@ Read `references/config-schema.md` for the full schema. Walk the user through:
        {"id": "haiku-v2", "model": "claude-haiku", "set": {"prompt": "assistant:v2"}}
    ] }
    ```
+   A `prompt` override must name a version that exists (add `v2` to
+   `config/prompts/assistant.toml` before using `assistant:v2`).
    For external subjects, variants are labels (`["baseline"]`) and need no
    `agents.json` entry; inline external variants override `config.<key>` (e.g.
    `{"id": "fast", "set": {"config.env.ENGINE": "fast"}}`). See

@@ -125,6 +125,8 @@ BMAD includes comprehensive test architecture workflows:
 - `tests/unit/` — fast, no external dependencies; marked `@pytest.mark.unit`
 - `tests/integration/` — real filesystem + mocked LLM calls; marked `@pytest.mark.integration`
   - `test_oneshot_pipeline_e2e.py` — end-to-end `ScenarioProcessorStep` coverage (happy path, prompt version resolution, error cases)
+  - `test_variant_overrides_acceptance.py` — CLI-level acceptance suite for inline variants (one test per technical-brief success criterion, rejections, redaction, gates, trials)
+- `scripts/qa/variant_overrides_live.sh` — live QA runbook against real providers (keys from the environment; the local part skips without `ANTHROPIC_API_KEY`); costs well under a cent
 
 Run with:
 ```bash
