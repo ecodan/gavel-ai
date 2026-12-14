@@ -32,7 +32,7 @@ Measuring the quality of LLM outputs is notoriously difficult due to non-determi
 
 **Who they are:** A developer focused on iterating on the specific behavior and tone of an AI agent. They care about speed of iteration and qualitative feedback.
 
-**Their journey:** They use Gavel's CLI to scaffold new evaluations and quickly test system prompt variations. Success for them is seeing a "clear winner" indicated in a Jinja2-generated report after a 5-minute local run.
+**Their journey:** They use Gavel's CLI to scaffold new evaluations and quickly test system prompt variations. Success for them is seeing a "clear winner" indicated in a Jinja2-generated report after a 5-minute local run. With inline variants they compare models, parameters (e.g. temperature) and prompt versions (`assistant:v1` vs `assistant:v2`) side by side in one run, declaring each arm in `eval_config.json` instead of a hand-written agent per combination; teams testing an external system compare two endpoints, builds, commands or engines (via script `env`) in one run with no dispatch code in the subject.
 
 **Key needs:**
 - Simple CLI for scaffolding and execution.
@@ -57,13 +57,15 @@ Measuring the quality of LLM outputs is notoriously difficult due to non-determi
 | CI Gates | `gates` in `eval_config.json` and `--fail-under JUDGE=VALUE` fail a run with **exit code 3** on absolute or regression rules; gates fail closed and flag underpowered passes. | Shipped |
 | Scorer Library & Plugins | Model-free judges (`exact_match`, `contains`, `regex`, `text_similarity`, `json_valid`, `json_schema`), `type: "python"` custom judges (in-process, same trust as script SUTs) and `gavel_ai.judges` entry-point plugins; `gavel judges list`. | Shipped |
 | Classical-ML Metrics | Per-variant classifier/regression population metrics (precision, recall, MCC, kappa, ROC AUC, log loss, Brier, RMSE, ...), confusion matrix and per-class table, with CIs and comparisons. | Shipped |
-| External Runner | Delegate task execution and judging to systems outside gavel's process via `test_subject_type: "external"` with `protocol: "http"` (HTTP endpoint) or `protocol: "script"` (subprocess). Two-tier failure model with configurable abort-on-failure flags. Scaffold base classes (`RemoteSystemUnderTest`, `ScriptSystemUnderTest`) for building compliant external systems. | Shipped |
+| Inline Variants | A `variants` entry can be `{id, agent or model, set}` overriding the model, `model_parameters.*` or prompt version (local) or transport keys of the subject config (external: http endpoint/method/headers/auth, script command/env/timeout). One run, one scenario snapshot, one set of judges, paired statistics. Overrides validated before any call; resolved variants recorded in `.config/variants.json`. Multi-run "studies" intentionally not adopted. | Shipped (0.5.0) |
+| External Runner | Delegate task execution and judging to systems outside gavel's process via `test_subject_type: "external"` with `protocol: "http"` (HTTP endpoint) or `protocol: "script"` (subprocess). Two-tier failure model with configurable abort-on-failure flags. Scaffold base classes (`RemoteSystemUnderTest`, `ScriptSystemUnderTest`) for building compliant external systems. External variants are labels (no model needed); each request carries `metadata.variant_id`; `processor_output` is the subject's `result.output`. | Shipped |
 
 ## Out of Scope (Intentional)
 
 - **Proprietary SaaS Platform** — Gavel is intentionally local-first and open-source to ensure data privacy and tool portability.
 - **Production Monitoring (Live)** — While Gavel uses OTel, its primary focus is pre-deployment evaluation and benchmarking, not real-time production traffic monitoring.
 - **Model Training/Fine-tuning** — Gavel evaluates model behavior but does not handle the training process itself.
+- **Multi-run experiment "studies"** — arms are compared as variants inside one run (comparability by construction, interleaved execution); cartesian grid syntax and per-variant scenarios/judges are also out of scope.
 
 ---
 
@@ -78,6 +80,7 @@ Measuring the quality of LLM outputs is notoriously difficult due to non-determi
 
 ## Open Questions
 
+- **Hard comparability checks in compare** — refuse by default when the scenario set or a judge `config_hash` differs (today: shared scenarios + warning). — Candidate follow-on
 - **Per-side CIs in compare output** — `compare` JSON/markdown carry paired means only. — Deferred
 - **Faster population-metric comparisons** — generic-path metrics (e.g. f1) take seconds per comparison at 1,000 scenarios. — Deferred
 - **Cloud Storage** — When will S3/Database storage adapters be required for team collaboration? — Post-v1

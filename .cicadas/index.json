@@ -196,6 +196,13 @@
       "summary": "P3: external scaffolds use label variants; schema/skill/CLAUDE/README docs and release notes for inline variants; 42-test CLI acceptance suite mapped to success criteria; live QA runbook (passed)",
       "decisions": "",
       "modules": []
+    },
+    {
+      "timestamp": "2026-12-14T00:32:24.442638+00:00",
+      "branch": "initiative/variant-overrides",
+      "summary": "variant-overrides complete (0.5.0): inline VariantSpec variants via one resolver; external variants as labels; script env/timeout; variants.json snapshot; canon reconciled",
+      "decisions": "",
+      "modules": []
     }
   ]
 }
