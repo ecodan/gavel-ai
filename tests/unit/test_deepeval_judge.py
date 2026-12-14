@@ -19,6 +19,14 @@ from gavel_ai.core.models import JudgeConfig, JudgeResult, Scenario
 from gavel_ai.judges.deepeval_judge import DeepEvalJudge
 
 
+@pytest.fixture(autouse=True)
+def fake_openai_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """DeepEval builds an OpenAI client when a metric is created, even though every
+    model call here is mocked. A fake key keeps these tests independent of the
+    developer's environment and of other tests' leftovers."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-fake")
+
+
 @pytest.fixture
 def answer_relevancy_config():
     """Create config for answer relevancy judge."""

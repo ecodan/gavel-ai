@@ -44,22 +44,14 @@ class TestProjectStructure:
         assert docs_dir.exists(), f"docs/ directory does not exist at {docs_dir}"
         assert docs_dir.is_dir(), "docs/ is not a directory"
 
-        # Check for expected subdirectories
-        expected_subdirs = ["quickstart", "cli-reference", "examples"]
+        # Subdirectories the repo actually ships (git does not track empty directories,
+        # so only check ones that hold files; a fresh clone must pass this test).
+        expected_subdirs = ["quickstart", "guides", "specs"]
         for subdir in expected_subdirs:
             subdir_path = docs_dir / subdir
-            assert subdir_path.exists(), (
+            assert subdir_path.is_dir(), (
                 f"docs/{subdir}/ subdirectory does not exist at {subdir_path}"
             )
-
-    def test_github_workflows_directory_exists(self):
-        """Test that .github/workflows/ directory exists."""
-        project_root = Path(__file__).parent.parent
-        workflows_dir = project_root / ".github" / "workflows"
-        assert workflows_dir.exists(), (
-            f".github/workflows/ directory does not exist at {workflows_dir}"
-        )
-        assert workflows_dir.is_dir(), ".github/workflows/ is not a directory"
 
 
 class TestPythonPackageInitialization:

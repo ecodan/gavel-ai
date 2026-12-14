@@ -1,6 +1,3 @@
-import pytest
-
-pytestmark = pytest.mark.unit
 """
 Performance tests for metadata collection.
 
@@ -8,11 +5,16 @@ Per Story 7.2 Task 10: Validate performance and accuracy.
 """
 
 import time
+from typing import List
+
+import pytest
 
 from gavel_ai.telemetry.metadata import (
     get_metadata_collector,
     reset_metadata_collector,
 )
+
+pytestmark = pytest.mark.unit
 
 
 class TestMetadataPerformance:
@@ -127,32 +129,33 @@ class TestMetadataPerformance:
 
         json.loads(json_str)
 
-    def test_timing_accuracy(self) -> None:
-        """Timing measurements are reasonably accurate."""
+    def test_timing_accuracy(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Scenario timing is the wall-clock difference between start and complete.
+
+        A fake clock replaces ``time.time`` so the check is exact and does not depend on
+        how long ``time.sleep`` actually takes on a loaded machine (the old version slept
+        50ms with a +/-10ms tolerance and failed under load).
+        """
+        clock: List[float] = [1_000.0]
+        monkeypatch.setattr(time, "time", lambda: clock[0])
+
         reset_metadata_collector()
         collector = get_metadata_collector()
 
         collector.record_run_start()
 
-        # Record a scenario with known duration
-        test_duration_ms = 50
-        scenario_id = "scenario_1"
+        test_duration_ms: int = 50
+        scenario_id: str = "scenario_1"
 
         collector.record_scenario_start(scenario_id)
-        time.sleep(test_duration_ms / 1000.0)  # Sleep for exact duration
+        clock[0] += test_duration_ms / 1000.0
         collector.record_scenario_complete(scenario_id, success=True)
 
         collector.record_run_end()
 
         stats = collector.compute_statistics("run-123", "test_eval")
 
-        # Check timing is within ±20% of expected (accounting for system variance)
-        measured_duration = stats.scenario_timing.mean_ms
-        tolerance = test_duration_ms * 0.2
-
-        assert abs(measured_duration - test_duration_ms) < tolerance, (
-            f"Expected ~{test_duration_ms}ms, got {measured_duration}ms"
-        )
+        assert stats.scenario_timing.mean_ms == pytest.approx(test_duration_ms)
 
     def test_memory_efficiency(self) -> None:
         """Metadata collection doesn't consume excessive memory."""

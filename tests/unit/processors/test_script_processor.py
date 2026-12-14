@@ -89,22 +89,38 @@ class TestScriptProcessorHappyPath:
         assert "trace_id" in result.metadata
 
     @pytest.mark.asyncio
-    async def test_temp_dir_cleaned_up_after_process(self) -> None:
-        """After process() returns, no temp dirs leak on success."""
+    async def test_temp_dir_cleaned_up_after_process(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """After process() returns, no temp dirs leak on success.
+
+        Temp dirs go to a private ``tmp_path`` folder and every one the processor
+        creates is recorded, so other processes writing to the shared system temp dir
+        cannot make this test fail (the old version diffed the shared dir and was flaky).
+        """
+        scratch: Path = tmp_path / "scratch"
+        scratch.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+        created: List[str] = []
+        real_mkdtemp = tempfile.mkdtemp
+
+        def recording_mkdtemp(*args: Any, **kwargs: Any) -> str:
+            path: str = real_mkdtemp(*args, **kwargs)
+            created.append(path)
+            return path
+
+        monkeypatch.setattr(tempfile, "mkdtemp", recording_mkdtemp)
+
         processor = ScriptInputProcessor(_make_config())
         input_item = _make_input(_fixture_cmd("success.py"))
 
-        # Capture what temp dirs exist before
-        import glob
-        import os
-
-        before = set(glob.glob(os.path.join(tempfile.gettempdir(), "tmp*")))
         result = await processor.process([input_item])
-        after = set(glob.glob(os.path.join(tempfile.gettempdir(), "tmp*")))
 
-        # Net new temp dirs that still exist after process = leaked dirs
-        leaked = after - before
-        assert len(leaked) == 0, f"Leaked temp dirs: {leaked}"
+        assert result.error is None
+        assert created, "the processor did not create a temp dir"
+        assert all(Path(p).parent == scratch for p in created)
+        assert not any(Path(p).exists() for p in created), f"Leaked temp dirs: {created}"
+        assert list(scratch.iterdir()) == []
 
     @pytest.mark.asyncio
     async def test_returncode_in_metadata(self) -> None:
