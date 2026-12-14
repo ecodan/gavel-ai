@@ -1,6 +1,8 @@
 # Release Notes
 
-## Unreleased
+## 0.5.1
+
+Token usage is recorded for local subjects.
 
 **Fixes:**
 
